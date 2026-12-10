@@ -20,6 +20,6 @@ WAZO_PASSWORD=$WAZO_PASSWORD
 ENV
   chmod 600 .env
 fi
-mkdir -p secrets && cp "$SEC/wazo-ca.crt" secrets/wazo-ca.crt
+mkdir -p secrets && install -m 644 "$SEC/wazo-ca.crt" secrets/wazo-ca.crt
 docker compose build
 docker compose up -d
