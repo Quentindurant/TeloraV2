@@ -1,0 +1,82 @@
+import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
+import { readFileSync } from 'node:fs';
+import { Agent, fetch } from 'undici';
+
+// Seul point de contact avec Wazo. Wazo n'est joignable que sur le reseau
+// interne du serveur (conteneur Incus), jamais depuis internet. On ne fait
+// confiance qu'a SON certificat (epinglage) : pas d'acceptation aveugle.
+@Injectable()
+export class WazoService {
+  private log = new Logger('Wazo');
+  private token: { value: string; exp: number } | null = null;
+  private dispatcher: Agent;
+  private base = (process.env.WAZO_URL ?? 'https://10.77.0.10').replace(/\/$/, '');
+
+  constructor() {
+    const caPath = process.env.WAZO_CA_PATH;
+    const ca = caPath ? readFileSync(caPath, 'utf8') : undefined;
+    this.dispatcher = new Agent({
+      connect: {
+        ca,
+        rejectUnauthorized: true,
+        // Le certificat est epingle : seul celui de notre Wazo est accepte. Il
+        // porte le nom d'hote du conteneur, pas l'IP, d'ou ce nom attendu.
+        servername: process.env.WAZO_TLS_SERVERNAME || undefined,
+        checkServerIdentity: process.env.WAZO_TLS_SERVERNAME ? undefined : () => undefined,
+      },
+      connectTimeout: 5000,
+      headersTimeout: 15000,
+    });
+  }
+
+  private async getToken(): Promise<string> {
+    if (this.token && this.token.exp > Date.now() + 60_000) return this.token.value;
+    const user = process.env.WAZO_USER, pass = process.env.WAZO_PASSWORD;
+    if (!user || !pass) throw new ServiceUnavailableException('Wazo non configuré');
+    const r = await fetch(`${this.base}/api/auth/0.1/token`, {
+      method: 'POST', dispatcher: this.dispatcher,
+      headers: { 'Content-Type': 'application/json', Authorization: 'Basic ' + Buffer.from(`${user}:${pass}`).toString('base64') },
+      body: JSON.stringify({ expiration: 3600 }),
+    });
+    if (!r.ok) { this.log.error(`Jeton Wazo refusé (${r.status})`); throw new ServiceUnavailableException('Wazo injoignable'); }
+    const j = (await r.json()) as { data: { token: string } };
+    this.token = { value: j.data.token, exp: Date.now() + 3500_000 };
+    return this.token.value;
+  }
+
+  async call<T = any>(method: string, path: string, opts: { tenant?: string; body?: unknown } = {}): Promise<T> {
+    const headers: Record<string, string> = { 'X-Auth-Token': await this.getToken(), Accept: 'application/json' };
+    if (opts.tenant) headers['Wazo-Tenant'] = opts.tenant;
+    if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
+    let r;
+    try {
+      r = await fetch(`${this.base}/api${path}`, { method, headers, dispatcher: this.dispatcher, body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined });
+    } catch (e) {
+      this.log.error(`${method} ${path} : ${(e as Error).message}`);
+      throw new ServiceUnavailableException('Wazo injoignable');
+    }
+    if (r.status === 401) { this.token = null; }
+    if (!r.ok) {
+      const txt = await r.text();
+      this.log.warn(`${method} ${path} -> ${r.status} ${txt.slice(0, 300)}`);
+      const err = new Error(`Wazo ${r.status}`) as Error & { status: number; detail: string };
+      err.status = r.status; err.detail = txt.slice(0, 500);
+      throw err;
+    }
+    return (r.status === 204 ? undefined : await r.json()) as T;
+  }
+
+  get<T = any>(path: string, tenant?: string) { return this.call<T>('GET', path, { tenant }); }
+  post<T = any>(path: string, body: unknown, tenant?: string) { return this.call<T>('POST', path, { tenant, body }); }
+  put<T = any>(path: string, body: unknown, tenant?: string) { return this.call<T>('PUT', path, { tenant, body }); }
+
+  // Etat d'enregistrement SIP de tous les endpoints, depuis Asterisk (wazo-amid).
+  async endpointStates(): Promise<Map<string, string>> {
+    const map = new Map<string, string>();
+    try {
+      const events = await this.post<any[]>('/amid/1.0/action/PJSIPShowEndpoints', {});
+      for (const e of events ?? []) if (e.ObjectName) map.set(e.ObjectName, e.DeviceState);
+    } catch (e) { this.log.warn('États SIP indisponibles : ' + (e as Error).message); }
+    return map;
+  }
+}

@@ -1,0 +1,24 @@
+import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { PrismaModule } from './prisma/prisma.module';
+import { AuditModule } from './audit/audit.module';
+import { AuthModule } from './auth/auth.module';
+import { WazoModule } from './wazo/wazo.module';
+import { ClientsModule } from './clients/clients.module';
+import { HealthController } from './health/health.controller';
+import { SessionGuard } from './auth/session.guard';
+import { OriginMiddleware } from './common/origin.middleware';
+
+@Module({
+  imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: 300 }]), PrismaModule, AuditModule, AuthModule, WazoModule, ClientsModule],
+  controllers: [HealthController],
+  providers: [
+    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    // Tout est ferme par defaut : une route n'est publique que si elle le dit.
+    { provide: APP_GUARD, useClass: SessionGuard },
+  ],
+})
+export class AppModule implements NestModule {
+  configure(c: MiddlewareConsumer) { c.apply(OriginMiddleware).forRoutes('*'); }
+}

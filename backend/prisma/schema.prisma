@@ -1,0 +1,97 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Qui est derriere le compte. Un compte GC voit tout, un compte partenaire ne
+// voit que les clients de son partenaire (les autres sont introuvables : 404).
+enum AccountKind {
+  GC
+  PARTNER
+}
+
+model User {
+  id             String      @id @default(uuid())
+  email          String      @unique
+  name           String
+  kind           AccountKind @default(GC)
+  partnerId      String?
+  partner        Partner?    @relation(fields: [partnerId], references: [id])
+  passwordHash   String
+  // Secret TOTP chiffre (AES-256-GCM, cle hors base). Null tant que la double
+  // authentification n'est pas configuree : le compte ne peut alors rien faire
+  // d'autre que la configurer.
+  totpSecretEnc  String?
+  totpEnabled    Boolean     @default(false)
+  failedLogins   Int         @default(0)
+  lockedUntil    DateTime?
+  active         Boolean     @default(true)
+  createdAt      DateTime    @default(now())
+  lastLoginAt    DateTime?
+  sessions       Session[]
+}
+
+// Session cote serveur : le cookie ne porte qu'un identifiant aleatoire, son
+// empreinte SHA-256 est ici. Revocable a tout moment (deconnexion, mot de passe).
+model Session {
+  id          String    @id @default(uuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash   String    @unique
+  // false entre le mot de passe et le code TOTP : la session ne donne acces a rien.
+  mfaPassed   Boolean   @default(false)
+  ip          String?
+  userAgent   String?
+  createdAt   DateTime  @default(now())
+  lastSeenAt  DateTime  @default(now())
+  expiresAt   DateTime
+  revokedAt   DateTime?
+}
+
+model Partner {
+  id        String   @id @default(uuid())
+  name      String   @unique
+  slug      String   @unique
+  color     String
+  clients   Client[]
+  users     User[]
+}
+
+model Client {
+  id              String   @id @default(uuid())
+  name            String
+  city            String
+  partnerId       String
+  partner         Partner  @relation(fields: [partnerId], references: [id])
+  // Un client = un tenant Wazo. Toute la telephonie vit dans Wazo, Telora ne
+  // garde que le lien et ce que Wazo ne sait pas (partenaire, ville, notes).
+  wazoTenantUuid  String   @unique
+  wazoContext     String
+  mainNumber      String?
+  internalNote    String?
+  createdAt       DateTime @default(now())
+}
+
+// Historique : qui a fait quoi, quand, avant et apres. Ajout seul : un
+// declencheur PostgreSQL refuse UPDATE et DELETE (voir la migration).
+model AuditLog {
+  id          BigInt   @id @default(autoincrement())
+  at          DateTime @default(now())
+  actorId     String?
+  actorName   String
+  action      String
+  target      String?
+  clientId    String?
+  before      Json?
+  after       Json?
+  ip          String?
+  ok          Boolean  @default(true)
+
+  @@index([clientId, at])
+  @@index([at])
+}

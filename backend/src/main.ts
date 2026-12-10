@@ -1,0 +1,23 @@
+import { NestFactory } from '@nestjs/core';
+import { ValidationPipe } from '@nestjs/common';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import helmet from 'helmet';
+import cookieParser from 'cookie-parser';
+import { AppModule } from './app.module';
+
+async function bootstrap() {
+  for (const k of ['DATABASE_URL', 'TELORA_SECRET_KEY', 'APP_ORIGIN']) {
+    if (!process.env[k]) throw new Error(`Variable ${k} manquante`);
+  }
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: ['error', 'warn', 'log'] });
+  app.setGlobalPrefix('api');
+  // Un seul proxy devant (nginx sur la machine) : l'IP reelle vient de X-Forwarded-For.
+  app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+  app.use(helmet());
+  app.use(cookieParser());
+  app.useBodyParser('json', { limit: '256kb' });
+  app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
+  await app.listen(3001, '0.0.0.0');
+}
+bootstrap();

@@ -1,0 +1,54 @@
+import { Body, Controller, Get, HttpCode, Post, Req, Res } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
+import type { Request, Response } from 'express';
+import { AuthService } from './auth.service';
+import { CodeDto, LoginDto } from './dto';
+import { COOKIE, type AuthUser } from './auth.types';
+import { CurrentUser, PreMfa, Public } from './decorators';
+
+const cookieOpts = { httpOnly: true, secure: true, sameSite: 'strict' as const, path: '/', maxAge: 12 * 60 * 60 * 1000 };
+
+@Controller('auth')
+export class AuthController {
+  constructor(private auth: AuthService) {}
+
+  @Public()
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Post('login')
+  @HttpCode(200)
+  async login(@Body() dto: LoginDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const r = await this.auth.login(dto.email, dto.password, req.ip ?? '', String(req.headers['user-agent'] ?? ''));
+    res.cookie(COOKIE, r.token, cookieOpts);
+    return { next: r.next };
+  }
+
+  @PreMfa()
+  @Throttle({ default: { limit: 3, ttl: 60_000 } })
+  @Post('totp/setup')
+  @HttpCode(200)
+  setup(@CurrentUser() u: AuthUser) { return this.auth.setupTotp(u); }
+
+  @PreMfa()
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Post('totp/verify')
+  @HttpCode(200)
+  async verify(@CurrentUser() u: AuthUser, @Body() dto: CodeDto, @Req() req: Request) {
+    await this.auth.verifyTotp(u, dto.code, req.ip ?? '');
+    return { ok: true };
+  }
+
+  @PreMfa()
+  @Get('me')
+  me(@CurrentUser() u: AuthUser) {
+    return { id: u.id, name: u.name, email: u.email, kind: u.kind, partnerId: u.partnerId, mfaPassed: u.mfaPassed };
+  }
+
+  @PreMfa()
+  @Post('logout')
+  @HttpCode(200)
+  async logout(@CurrentUser() u: AuthUser, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    await this.auth.logout(u, req.ip ?? '');
+    res.clearCookie(COOKIE, { path: '/', secure: true, sameSite: 'strict', httpOnly: true });
+    return { ok: true };
+  }
+}

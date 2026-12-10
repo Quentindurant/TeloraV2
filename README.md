@@ -1,0 +1,20 @@
+# Telora
+
+Interface de gestion de la téléphonie Wazo pour GC Développement (marque blanche : GC › Partenaire › Client).
+
+- `backend/` : NestJS 11, Prisma 6, PostgreSQL 16. Seul point de contact avec Wazo.
+- `frontend/` : Next.js 15 (App Router), React 19.
+- `deploy/` : configuration nginx du serveur.
+
+## Sécurité (principes)
+
+- Tout est fermé par défaut : une route API n'est publique que si elle le déclare.
+- Connexion : mot de passe haché Argon2id, puis double authentification TOTP obligatoire.
+- Session serveur dans un cookie `__Host-` httpOnly, Secure, SameSite=Strict ; empreinte SHA-256 en base, révocable.
+- Verrouillage après 5 échecs, limites de débit (nginx et Nest), contrôle d'origine sur toute écriture.
+- Cloisonnement partenaire : un client hors périmètre répond 404, jamais 403.
+- Historique en ajout seul, protégé par un déclencheur PostgreSQL.
+- Wazo n'est joignable que sur le réseau interne du serveur, certificat épinglé.
+- Conteneurs en lecture seule, sans privilèges, ports liés à 127.0.0.1.
+
+Secrets : uniquement dans `.env` sur le serveur (jamais commité), voir `.env.example`.

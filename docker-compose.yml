@@ -1,0 +1,42 @@
+# Telora sur le serveur de demo. Rien n'ecoute sur internet sauf nginx (hote) :
+# backend et frontend sont lies a 127.0.0.1, la base n'a aucun port publie.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes: [db_data:/var/lib/postgresql/data]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      retries: 10
+  backend:
+    build: ./backend
+    env_file: ./.env
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      WAZO_CA_PATH: /run/wazo-ca.crt
+    volumes: ["./secrets/wazo-ca.crt:/run/wazo-ca.crt:ro"]
+    ports: ["127.0.0.1:4101:3001"]
+    depends_on: { db: { condition: service_healthy } }
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    restart: unless-stopped
+  frontend:
+    build: ./frontend
+    environment: { NODE_ENV: production }
+    ports: ["127.0.0.1:4100:3000"]
+    depends_on: [backend]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    restart: unless-stopped
+volumes:
+  db_data:
