@@ -1,4 +1,4 @@
-import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
+import { BadGatewayException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { readFileSync } from 'node:fs';
 import { Agent, fetch } from 'undici';
 
@@ -59,9 +59,8 @@ export class WazoService {
     if (!r.ok) {
       const txt = await r.text();
       this.log.warn(`${method} ${path} -> ${r.status} ${txt.slice(0, 300)}`);
-      const err = new Error(`Wazo ${r.status}`) as Error & { status: number; detail: string };
-      err.status = r.status; err.detail = txt.slice(0, 500);
-      throw err;
+      // Jamais de 500 muet : l'interface dit clairement que c'est Wazo qui refuse.
+      throw new BadGatewayException(`Wazo a refusé la demande (${r.status} sur ${method} ${path.split('?')[0]})`);
     }
     return (r.status === 204 ? undefined : await r.json()) as T;
   }

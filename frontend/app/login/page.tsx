@@ -1,57 +1,119 @@
 'use client';
-import { useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { Eye, EyeOff, Loader2 } from 'lucide-react';
+import { Suspense, useEffect, useMemo, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Check, Eye, EyeOff, Loader2, ShieldCheck } from 'lucide-react';
 import { api } from '@/lib/api';
+import { AppRoot } from '@/components/AppRoot';
 import { Mark } from '@/components/Mark';
 
-export default function LoginPage() {
+// Marque blanche : l'adresse saisie suffit a afficher l'espace du partenaire.
+const BRANDS: { key: string; cls: string; name: string }[] = [
+  { key: 'vip', cls: 'br-vip', name: 'VIP Telecom' },
+  { key: 'highcom', cls: 'br-hc', name: 'HighCom' },
+  { key: 'inherent', cls: 'br-inh', name: 'INHERENT' },
+  { key: 'itadept', cls: 'br-ita', name: 'ITAdept' },
+];
+
+function Login() {
   const router = useRouter();
+  const params = useSearchParams();
+  const [step, setStep] = useState<'pwd' | 'setup' | 'code'>(params.get('step') === 'code' ? 'code' : 'pwd');
   const [email, setEmail] = useState('');
   const [pwd, setPwd] = useState('');
   const [show, setShow] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
-  const [shake, setShake] = useState(0);
+  const [keep, setKeep] = useState(true);
   const [caps, setCaps] = useState(false);
+  const [code, setCode] = useState('');
+  const [qr, setQr] = useState<{ qr: string; secret: string } | null>(null);
+  const [state, setState] = useState<'idle' | 'loading' | 'ok' | 'error'>('idle');
+  const [err, setErr] = useState('');
+  const [errN, setErrN] = useState(0);
 
-  async function submit(e: React.FormEvent) {
+  const brand = useMemo(() => {
+    const dom = email.toLowerCase().split('@')[1] ?? '';
+    return BRANDS.find((b) => dom.includes(b.key)) ?? null;
+  }, [email]);
+
+  useEffect(() => {
+    if (step === 'setup' && !qr) api('/auth/totp/setup', { method: 'POST', body: {} }).then(setQr).catch((e) => fail(e.message));
+  }, [step, qr]);
+
+  function fail(m: string) { setErr(m); setState('error'); setErrN((n) => n + 1); }
+
+  async function submitPwd(e: React.FormEvent) {
     e.preventDefault();
-    if (busy) return;
-    setBusy(true); setErr('');
+    if (state === 'loading') return;
+    setState('loading'); setErr('');
     try {
       const r = await api<{ next: 'setup' | 'code' }>('/auth/login', { method: 'POST', body: { email, password: pwd } });
-      router.push(`/securite?mode=${r.next}`);
-    } catch (e: any) {
-      setErr(e.status === 429 ? 'Trop de tentatives, réessaie dans une minute.' : e.message);
-      setShake((n) => n + 1); setBusy(false);
-    }
+      setState('idle'); setPwd(''); setStep(r.next);
+    } catch (e: any) { fail(e.status === 429 ? 'Trop de tentatives, réessaie dans une minute.' : e.message); }
   }
 
+  async function submitCode(e: React.FormEvent) {
+    e.preventDefault();
+    if (state === 'loading') return;
+    setState('loading'); setErr('');
+    try {
+      await api('/auth/totp/verify', { method: 'POST', body: { code } });
+      setState('ok');
+      setTimeout(() => router.replace('/'), 650);
+    } catch (e: any) { setCode(''); fail(e.status === 401 && e.message === 'Unauthorized' ? 'Session expirée, reconnecte-toi.' : e.message); }
+  }
+
+  const shake = state === 'error' ? (errN % 2 ? 'shake-a' : 'shake-b') : '';
+  const btn = (label: string) => (
+    <button type="submit" className={`go a-${state}`} disabled={state === 'loading' || state === 'ok'}>
+      {state === 'loading' && <><span className="spin" style={{ display: 'inline-grid' }}><Loader2 size={18} /></span><span>Vérification</span></>}
+      {state === 'ok' && <><span className="okc"><Check size={18} /></span><span>Connecté</span></>}
+      {(state === 'idle' || state === 'error') && <span>{state === 'error' ? 'Réessayer' : label}</span>}
+    </button>
+  );
+
   return (
-    <div className="lg scr">
-      <div className="brandp">
-        <div className="mono2">GC</div>
-        <div><h1>Espace<br />GC Développement</h1><p>La téléphonie de tous les clients des partenaires.</p></div>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', opacity: .85, position: 'relative' }}><Mark size={16} />Telora</div>
+    <AppRoot extra={`sc-all ${brand?.cls ?? 'br-gc'}`}>
+      <div className="lg scr">
+        <div className="brandp">
+          <div className="mono2" key={brand?.name ?? 'gc'}>{brand ? brand.name.charAt(0) : 'GC'}</div>
+          <div><h1>Espace<br />{brand?.name ?? 'GC Développement'}</h1><p>Ta téléphonie, tes clients, ta marque.</p></div>
+          <div className="pw2"><Mark size={16} />Opéré avec Telora</div>
+        </div>
+        <div className="lr">
+          {step === 'pwd' && (<>
+            <h2>Connexion</h2>
+            <form className={`lf ${shake}`} onSubmit={submitPwd}>
+              <label className="fl"><span>Adresse e-mail</span><input className="in" type="email" required autoComplete="username" spellCheck={false} value={email} onChange={(e) => { setEmail(e.target.value); if (state === 'error') setState('idle'); }} /></label>
+              <label className="fl"><span>Mot de passe</span><span className="pw">
+                <input className="in" type={show ? 'text' : 'password'} required autoComplete="current-password" value={pwd}
+                  onChange={(e) => { setPwd(e.target.value); if (state === 'error') setState('idle'); }} onKeyUp={(e) => setCaps(e.getModifierState('CapsLock'))} />
+                <button type="button" className="eye" onClick={() => setShow(!show)} aria-label="Afficher ou masquer le mot de passe">{show ? <EyeOff size={18} /> : <Eye size={18} />}</button>
+              </span></label>
+              {caps && <p className="hint warn">Verr. Maj est activé.</p>}
+              {err && <p className="hint err" role="alert">{err}</p>}
+              <div className="lrow"><label className="chk"><input type="checkbox" checked={keep} onChange={() => setKeep(!keep)} /><span>Rester connecté sur ce poste</span></label>
+                <button type="button" className="lnk" onClick={() => setErr('Demande à un administrateur GC de réinitialiser ton accès.')}>Mot de passe oublié</button></div>
+              {btn('Se connecter')}
+            </form>
+          </>)}
+          {step !== 'pwd' && (<>
+            <h2 style={{ display: 'flex', gap: 10, alignItems: 'center' }}><ShieldCheck size={22} />{step === 'setup' ? 'Active la double authentification' : 'Code de sécurité'}</h2>
+            <form className={`lf ${shake}`} onSubmit={submitCode}>
+              {step === 'setup' && (qr
+                ? <><p className="hint">Scanne ce QR code avec Google Authenticator, Microsoft Authenticator ou 2FAS, puis saisis le code affiché.</p>
+                    <img className="qr" src={qr.qr} alt="QR code de double authentification" width={200} height={200} />
+                    <p className="hint">Saisie manuelle : <span className="mono">{qr.secret}</span></p></>
+                : <span className="spin" style={{ display: 'inline-grid' }}><Loader2 size={20} /></span>)}
+              {step === 'code' && <p className="hint">Ouvre ton application d’authentification et saisis le code à 6 chiffres.</p>}
+              <input className="in code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} required autoFocus aria-label="Code à 6 chiffres"
+                value={code} onChange={(e) => { setCode(e.target.value.replace(/\D/g, '')); if (state === 'error') setState('idle'); }} />
+              {err && <p className="hint err" role="alert">{err}</p>}
+              {btn('Valider')}
+            </form>
+          </>)}
+        </div>
       </div>
-      <div className="lr">
-        <h2>Connexion</h2>
-        <form key={shake} className={shake ? 'shake' : ''} onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <label className="fl">Adresse e-mail<input className="in" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
-          <label className="fl">Mot de passe
-            <span style={{ position: 'relative', display: 'block' }}>
-              <input className="in" style={{ paddingRight: 46 }} type={show ? 'text' : 'password'} autoComplete="current-password" required value={pwd}
-                onChange={(e) => setPwd(e.target.value)} onKeyUp={(e) => setCaps(e.getModifierState('CapsLock'))} />
-              <button type="button" className="ico" style={{ position: 'absolute', right: 5, top: 5 }} onClick={() => setShow(!show)} aria-label="Afficher ou masquer le mot de passe">{show ? <EyeOff size={18} /> : <Eye size={18} />}</button>
-            </span>
-          </label>
-          {caps && <p className="hint" style={{ color: 'var(--warn)' }}>Verr. Maj est activé.</p>}
-          {err && <p className="err" role="alert">{err}</p>}
-          <button className="go" type="submit" disabled={busy}>{busy ? <><Loader2 size={18} className="spin" />Vérification</> : 'Se connecter'}</button>
-        </form>
-        <p className="hint">Après le mot de passe, un code à 6 chiffres de ton application d’authentification est demandé.</p>
-      </div>
-    </div>
+    </AppRoot>
   );
 }
+
+export default function Page() { return <Suspense><Login /></Suspense>; }

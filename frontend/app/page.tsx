@@ -1,14 +1,17 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { ChevronRight, Search, Loader2 } from 'lucide-react';
+import { ChevronRight, Eye, Loader2, LogOut, Search } from 'lucide-react';
 import { api } from '@/lib/api';
-import { Rail, useMe, type Partner } from '@/components/Shell';
+import { AppRoot, ThemeToggle, useTheme } from '@/components/AppRoot';
+import { useLogout, useMe, type Partner } from '@/components/Shell';
 
 interface ClientRow { id: string; name: string; city: string; partner: { id: string; name: string; color: string }; total: number; reg: number; off: number; fail: number; wazoOk: boolean; mainNumber: string | null }
 
-export default function Espace() {
+function Espace() {
   const me = useMe();
+  const logout = useLogout();
+  const { pview, setPview } = useTheme();
   const [partners, setPartners] = useState<Partner[]>([]);
   const [clients, setClients] = useState<ClientRow[] | null>(null);
   const [scope, setScope] = useState<string | null>(null);
@@ -24,34 +27,65 @@ export default function Espace() {
     return () => clearInterval(t);
   }, [me]);
 
+  const scoped = useMemo(() => (clients ?? []).filter((c) => !scope || c.partner.id === scope), [clients, scope]);
   const list = useMemo(() => {
     const n = q.trim().toLowerCase();
-    return (clients ?? []).filter((c) => (!scope || c.partner.id === scope) && (!n || `${c.name} ${c.city} ${c.partner.name} ${c.mainNumber ?? ''}`.toLowerCase().includes(n)))
+    return scoped.filter((c) => !n || `${c.name} ${c.city} ${c.partner.name} ${(c.mainNumber ?? '').replace(/\s/g, '')}`.toLowerCase().includes(n.replace(/\s/g, n.match(/^\d/) ? '' : ' ')))
       .sort((a, b) => b.off * 2 + b.fail - (a.off * 2 + a.fail));
-  }, [clients, scope, q]);
+  }, [scoped, q]);
+  const alerts = scoped.filter((c) => c.off + c.fail > 0 || !c.wazoOk);
+  const reg = scoped.reduce((s, c) => s + c.reg, 0);
 
   if (!me) return null;
   const sp = partners.find((p) => p.id === scope);
-  const alerts = (clients ?? []).filter((c) => c.off + c.fail > 0 && (!scope || c.partner.id === scope));
+  const total = partners.reduce((s, p) => s + p._count.clients, 0);
   return (
-    <div className="sh scr">
-      <Rail me={me} partners={partners} current={scope} onPick={setScope} />
-      <main className="main" style={sp ? ({ ['--acc' as any]: sp.color } as React.CSSProperties) : undefined}>
-        <div className="hdr"><div className="hrow"><div><h1>{sp?.name ?? 'GC Développement'}</h1><p className="mute">{clients ? `${list.length} clients · ${alerts.length} à traiter` : 'Chargement…'}</p></div>
-          <label className="srch"><Search size={16} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Client, ville, partenaire, numéro" aria-label="Rechercher" /></label></div></div>
+    <div className="sh scr" style={sp ? ({ ['--acc' as any]: sp.color } as React.CSSProperties) : undefined}>
+      <aside className="side">
+        <div className="sw"><h3>Espace</h3>
+          {me.kind === 'GC' && <button className={`sp ${!scope ? 'on' : ''}`} onClick={() => setScope(null)}><span className="mg gc">GC</span>GC Développement<span className="n">{total}</span></button>}
+          {partners.map((p) => (
+            <button key={p.id} className={`sp ${scope === p.id ? 'on' : ''}`} onClick={() => setScope(scope === p.id ? null : p.id)}>
+              <span className="mg" style={{ background: p.color }}>{p.name.charAt(0)}</span>{p.name}<span className="n">{p._count.clients}</span>
+            </button>))}
+        </div>
+        <button className="pvt" onClick={() => setPview(!pview)}><Eye size={16} /><span>Voir comme le partenaire</span><span className="sw2" /></button>
+        <span style={{ flex: 1 }} />
+        <button className="sp" onClick={logout}><LogOut size={16} />Se déconnecter</button>
+      </aside>
+      <main className="main">
+        <div className="hdr"><div className="hrow">
+          <span className="mg2">{sp ? sp.name.charAt(0) : 'GC'}</span>
+          <div><h1>{sp?.name ?? 'GC Développement'}</h1><p>{clients ? <>{alerts.length} points à traiter · <span className="num">{reg}</span> postes enregistrés</> : 'Chargement…'}</p></div>
+          <label className="srch"><Search size={16} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Client, ville, partenaire, numéro" aria-label="Rechercher" /></label>
+          <ThemeToggle />
+        </div></div>
+        {pview && <div className="banner"><Eye size={16} />Vue partenaire : les noms des techniciens et les notes internes sont masqués.</div>}
         <div className="body">
-          {err && <p className="err">{err}</p>}
-          {!clients && !err && <Loader2 className="spin" />}
-          {clients && list.length === 0 && <div className="empty">Aucun client ne correspond.</div>}
-          <div className="stg">{list.map((c) => (
-            <Link key={c.id} href={`/clients/${c.id}`} className="crow" style={{ color: 'inherit', textDecoration: 'none' }}>
-              <span><b>{c.name}</b><small>{c.city} · {c.partner.name}</small></span>
-              <span className="mono mute">{c.reg} / {c.total} postes</span>
-              <span className="st"><span className={`dot ${!c.wazoOk ? 'fail' : c.off ? 'off' : c.fail ? 'fail' : 'ok'}`} />{!c.wazoOk ? 'Wazo injoignable' : c.off ? `${c.off} hors ligne` : c.fail ? `${c.fail} à provisionner` : 'Tout est enregistré'}</span>
-              <ChevronRight size={16} className="mute" />
-            </Link>))}</div>
+          <section className="blk"><h2>Clients</h2>
+            {err && <p className="err">{err}</p>}
+            {!clients && !err && <p className="loading"><span className="spin" style={{ display: 'inline-grid' }}><Loader2 size={16} /></span>Lecture de Wazo…</p>}
+            {clients && list.length === 0 && <p className="mute">Aucun client ne correspond à « {q} ».</p>}
+            <div className="stg">{list.map((c) => (
+              <Link key={c.id} href={`/clients/${c.id}`} className="crow">
+                <span><b>{c.name}</b><small>{c.city} · {c.partner.name}</small></span>
+                <span className="num mute">{c.reg} / {c.total} postes</span>
+                <span className="st" style={{ fontSize: 12.5 }}><span className={`dot ${!c.wazoOk ? 'fail' : c.off ? 'off' : c.fail ? 'fail' : 'ok'}`} />{!c.wazoOk ? 'Wazo injoignable' : c.off ? `${c.off} poste${c.off > 1 ? 's' : ''} hors ligne` : c.fail ? `${c.fail} à provisionner` : 'Tout est enregistré'}</span>
+                <span className="chv"><ChevronRight size={16} /></span>
+              </Link>))}</div>
+          </section>
+          <section className="blk"><h2>À traiter</h2>
+            {clients && alerts.length === 0 && <p className="mute">Rien à traiter, tout est enregistré.</p>}
+            <div className="stg">{alerts.map((c) => (
+              <Link key={c.id} href={`/clients/${c.id}`} className="al" style={{ color: 'inherit', textDecoration: 'none' }}>
+                <span className={`dot ${c.off ? 'off' : 'fail'}`} />
+                <span><b>{c.name}</b><small>{!c.wazoOk ? 'Wazo injoignable' : [c.off && `${c.off} poste${c.off > 1 ? 's' : ''} hors ligne`, c.fail && `${c.fail} à provisionner`].filter(Boolean).join(' · ')}</small></span>
+              </Link>))}</div>
+          </section>
         </div>
       </main>
     </div>
   );
 }
+
+export default function Page() { return <AppRoot extra="sc-all br-gc"><Espace /></AppRoot>; }

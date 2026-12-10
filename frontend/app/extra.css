@@ -1,0 +1,8 @@
+/* Complements propres a l'application (la maquette n'avait pas ces etats). */
+.mi.soon{opacity:.45}.mi.soon::after{content:"bientôt";margin-left:auto;font-size:10.5px;color:var(--mute);border:1px solid var(--line);border-radius:99px;padding:0 6px}
+.err{color:var(--bad);font-size:13px;animation:up .3s}
+.qr{background:#fff;border-radius:14px;padding:10px;width:fit-content;animation:pop .5s cubic-bezier(.34,1.56,.64,1)}
+.in.code{font-family:var(--fm);font-size:24px;letter-spacing:.4em;text-align:center}
+.loading{display:flex;gap:10px;align-items:center;color:var(--mute);padding:20px 0}
+a.crow,a.mi,a.back{color:inherit;text-decoration:none}
+.sp .mg{color:#fff}
