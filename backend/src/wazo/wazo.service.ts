@@ -71,6 +71,13 @@ export class WazoService {
     if (!r.ok) { const txt = await r.text(); this.log.warn(`${method} ${path} -> ${r.status} ${txt.slice(0, 300)}`); throw new BadGatewayException(`Wazo a refusé le fichier (${r.status})`); }
   }
 
+  // Lecture d'un fichier (enregistrements d'appels) : renvoyé tel quel.
+  async download(path: string, tenant: string): Promise<{ type: string; body: Buffer }> {
+    const r = await fetch(`${this.base}/api${path}`, { method: 'GET', dispatcher: this.dispatcher, headers: { 'X-Auth-Token': await this.getToken(), 'Wazo-Tenant': tenant } });
+    if (!r.ok) { this.log.warn(`GET ${path} -> ${r.status}`); throw new BadGatewayException(`Wazo n'a pas fourni le fichier (${r.status})`); }
+    return { type: r.headers.get('content-type') ?? 'audio/wav', body: Buffer.from(await r.arrayBuffer()) };
+  }
+
   get<T = any>(path: string, tenant?: string) { return this.call<T>('GET', path, { tenant }); }
   post<T = any>(path: string, body: unknown, tenant?: string) { return this.call<T>('POST', path, { tenant, body }); }
   put<T = any>(path: string, body: unknown, tenant?: string) { return this.call<T>('PUT', path, { tenant, body }); }

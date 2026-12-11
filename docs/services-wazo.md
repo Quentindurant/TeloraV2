@@ -54,9 +54,50 @@ telle quelle (« Réglage Wazo ») et n'est jamais modifiée sans action explici
   tout client réel.
 - Un SVI n'a pas de numéro interne dans Wazo : il se joint par un numéro entrant ou
   une destination.
-- Les écrans marqués « bientôt » (Standard, Interception, Présence, Lignes SIP,
-  Touches, Services, Activité, Sécurité, Raccordement) n'affichent rien tant qu'ils
-  ne lisent pas les vraies données de Wazo.
 - Le moteur côté interface (`frontend/components/services/engine.ts`) vient de la
   maquette et n'est pas encore typé.
 - Un brouillon par client, partagé : le dernier qui enregistre l'emporte.
+
+## Écrans d'exploitation (lot « téléphonie complète »)
+
+Ces écrans lisent Wazo en direct (`GET /clients/:id/ops/:écran`). Leurs rares
+actions agissent tout de suite, sans passer par le brouillon des services, et
+chacune est tracée dans le journal des actions.
+
+| Écran | Wazo | Action possible |
+| --- | --- | --- |
+| À attribuer | `devices`, `lines`, `devices/unallocated` (GC seulement) | Attribuer un poste à une ligne libre (`PUT /devices/unallocated/{id}` puis `PUT /lines/{id}/devices/{id}`) |
+| Touches de fonction | `users/{uuid}/funckeys` | « Ajouter les collègues » : une touche de supervision par collègue, et retrait de toute touche vers le poste lui-même |
+| Présence et renvois | `users/{uuid}/services`, `users/{uuid}/forwards` | Mettre ou retirer « Ne pas déranger » |
+| Lignes SIP | `lines`, `endpoints/sip/{uuid}` (codecs seulement, jamais les mots de passe) | Aller au poste |
+| Patron et secrétaire | `callfilters` | Lecture |
+| Standard | `switchboards`, calld `switchboards/{uuid}/calls/queued` et `held` | Lecture, en direct |
+| Interception | `callpickups`, `extensions/features` (code *8) | Lecture |
+| Conférences | `conferences`, calld `conferences/{id}/participants` | Lecture, en direct ; les codes d'accès ne sont jamais affichés |
+| Parking | `parkinglots`, calld `parkings/{id}` | Lecture, en direct |
+| Interphone | `pagings` | Lecture |
+| Annuaire | `users`, dird `phonebooks` | Lecture |
+| Fax | `incalls` dont la destination est `application: fax_to_mail` | Lecture |
+| Codes de service | `extensions/features` | Lecture |
+| En direct | calld `calls` | Lecture, en direct |
+| Journal d'appels | call-logd `cdr` | Lecture |
+| Enregistrements | `recordings/announcements`, champs `call_record_*` des utilisateurs, call-logd `cdr` et `recordings/{uuid}/media` | Charger le message d'information ; activer ou couper l'enregistrement des entrants et des sortants ; écouter (chaque écoute est tracée) |
+| Rapports | call-logd `cdr` du jour (heure de Paris) | Lecture |
+| Droits d'appel | `callpermissions` | Activer ou désactiver un droit |
+| Liste noire | `users/blocklist/numbers` | Lecture : Wazo ne laisse modifier la liste que par l'utilisateur lui-même |
+| Alertes | call-logd `cdr` sortants des 7 derniers jours | Choisir les règles surveillées (gardées dans `Client.meta.alerts`) |
+| Trunks et sorties | `outcalls`, `trunks` | Lecture, réservé aux comptes GC (403 pour un partenaire) |
+
+Règles métier appliquées :
+
+- Pas d'enregistrement d'appel sans message d'information chargé avant : le
+  serveur refuse d'activer la règle tant que `recording_start` est vide.
+- Les postes « sans client » (`devices/unallocated`) ne sont montrés qu'aux
+  comptes GC : un partenaire ne doit pas découvrir le matériel d'un autre.
+- Si calld, call-logd ou dird ne répondent pas, l'écran le dit et affiche le
+  reste au lieu d'échouer en entier.
+
+Pas encore fait : écouter, chuchoter ou intervenir dans un appel en cours (il
+faut d'abord définir qui en a le droit), envoi automatique des alertes par
+e-mail ou SMS, modification des renvois, des filtrages, des interceptions et des
+interphones depuis Telora.
