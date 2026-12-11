@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { ChevronRight, Eye, Loader2, LogOut, Search } from 'lucide-react';
+import { ChevronRight, Eye, Loader2, LogOut, Search, Users } from 'lucide-react';
 import { api } from '@/lib/api';
 import { AppRoot, ThemeToggle, useTheme } from '@/components/AppRoot';
 import { useLogout, useMe, type Partner } from '@/components/Shell';
@@ -52,6 +52,7 @@ function Espace() {
             </button>))}
         </div>
         <button className="pvt" onClick={() => setPview(!pview)}><Eye size={16} /><span>Voir comme le partenaire</span><span className="sw2" /></button>
+        {me.kind === 'GC' && <Link href="/comptes" className="sp"><Users size={16} />Comptes</Link>}
         <span style={{ flex: 1 }} />
         <button className="sp" onClick={logout}><LogOut size={16} />Se déconnecter</button>
       </aside>

@@ -3,6 +3,7 @@
 // un faux Wazo. Ports : 3001 (API), 3002 (mandataire vers Next sur 3000).
 // KIND=PARTNER pour se connecter en partenaire.
 const http = require('http');
+process.env.APP_ORIGIN = process.env.APP_ORIGIN || 'http://localhost:3002';
 const path = require('path');
 const B = path.join(__dirname, '../../backend');
 require(require.resolve('reflect-metadata', { paths: [B] }));
@@ -10,6 +11,12 @@ const { OpsService } = require(path.join(B, 'dist/ops/ops.service.js'));
 const W = require(path.join(B, 'test/fake-wazo.js')).createWazo();
 const FW = { T: require(path.join(B, 'test/fake-wazo.js')).T, postes: W.postes };
 const fw = W.wazo; let cmeta = {};
+const { AccountsService } = require(path.join(B, 'dist/accounts/accounts.service.js'));
+const { AuthService } = require(path.join(B, 'dist/auth/auth.service.js'));
+const adb = require(path.join(B, 'test/fake-db.js')).fakeDb();
+const auditLog = { log: async (e) => audit.unshift({ id: String(Date.now() + Math.random()), at: new Date().toISOString(), actorName: e.actorName, action: e.action, target: e.target, ok: e.ok ?? true }) };
+const accounts = new AccountsService(adb, auditLog); const authS = new AuthService(adb, auditLog);
+async function wrap(res, p) { try { send(res, 200, (await p) ?? { ok: true }); } catch (e) { send(res, e.getStatus ? e.getStatus() : 500, { message: e.message }); } }
 
 const U = [['u1', 'Accueil', '101'], ['u2', 'Dr Lefèvre', '102'], ['u3', 'Dr Morin', '103'], ['u4', 'Dr Caillaud', '104'], ['u5', 'Secrétariat', '105']]
   .map(([key, who, ext]) => ({ key, who, ext, model: 'Yealink T54W', st: 'ok', email: '' }));
@@ -28,7 +35,7 @@ let published = {
   users: U, uo: {}, xu: [], hid: [],
 };
 let draft = null, versions = [], closure = null, audit = [];
-const ME = { id: 'me', name: 'Quentin', kind: process.env.KIND || 'GC', partnerId: null };
+const ME = { id: 'u-gc', name: 'Quentin', kind: process.env.KIND || 'GC', partnerId: process.env.KIND === 'PARTNER' ? 'p1' : null };
 const ops = new OpsService({ client: { update: async ({ data }) => { cmeta = data.meta; } } }, fw, { log: async (e) => audit.unshift({ id: String(Date.now() + Math.random()), at: new Date().toISOString(), actorName: e.actorName, action: e.action, target: e.target, ok: e.ok ?? true }) },
   { get: async () => ({ id: '11111111-1111-4111-8111-111111111111', wazoTenantUuid: FW.T, meta: cmeta, mainNumber: '02 41 87 30 12' }), postes: async () => FW.postes() });
 async function opsRoute(req, res, u, b) {
@@ -55,6 +62,15 @@ http.createServer((req, res) => {
     const u = req.url.replace(/^\/api/, ''); const b = body && req.headers['content-type']?.includes('json') ? JSON.parse(body) : {};
     if (u === '/auth/me') return send(res, 200, { ...ME, mfaPassed: true });
     if (u.includes('/ops/')) return opsRoute(req, res, u, b);
+    if (u === '/clients') return send(res, 200, [{ id: client.id, name: client.name, city: client.city, partner: client.partner, mainNumber: client.mainNumber, total: 5, reg: 4, off: 1, fail: 0, wazoOk: true }]);
+    if (u === '/partners') return send(res, 200, [{ id: 'p1', name: 'VIP Telecom', slug: 'vip', color: '#3563C9', _count: { clients: 1 } }]);
+    if (u === '/accounts' && req.method === 'GET') return wrap(res, accounts.list(ME));
+    if (u === '/accounts' && req.method === 'POST') return wrap(res, accounts.create(ME, b, '127.0.0.1'));
+    let am; if ((am = u.match(/^\/accounts\/([\w-]+)\/link$/))) return wrap(res, accounts.relink(ME, am[1], '127.0.0.1'));
+    if ((am = u.match(/^\/accounts\/([\w-]+)\/active$/))) return wrap(res, accounts.setActive(ME, am[1], b.active, '127.0.0.1'));
+    if (u === '/auth/invitation/check') return wrap(res, authS.checkInvitation(b.token));
+    if (u === '/auth/invitation/accept') return wrap(res, authS.acceptInvitation(b.token, b.password, '127.0.0.1', '').then((r) => ({ next: r.next })));
+    if (u === '/auth/totp/setup') return send(res, 200, { qr: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=', secret: 'JBSWY3DPEHPK3PXP' });
     if (u.startsWith('/audit')) return send(res, 200, audit);
     if (u === `/clients/${client.id}`) return send(res, 200, client);
     if (u.endsWith('/postes')) return send(res, 200, U.map((x, i) => ({ lineId: i + 1, deviceId: 'a'.repeat(32), ext: x.ext, who: x.who, model: x.model, mac: '80:5E:C0:00:00:0' + i, ip: '10.0.0.' + i, st: 'ok', detail: 'Enregistré' })));

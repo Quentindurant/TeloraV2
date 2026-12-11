@@ -6,3 +6,9 @@ export class LoginDto {
 export class CodeDto {
   @Matches(/^\d{6}$/, { message: 'Le code fait 6 chiffres' }) code: string;
 }
+export class InviteDto {
+  @Matches(/^[A-Za-z0-9_-]{43}$/, { message: 'Lien invalide ou expiré' }) token: string;
+}
+export class AcceptDto extends InviteDto {
+  @IsString() @Length(12, 200, { message: 'Le mot de passe doit faire au moins 12 caractères' }) password: string;
+}

@@ -2,7 +2,7 @@ import { Body, Controller, Get, HttpCode, Post, Req, Res } from '@nestjs/common'
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { AuthService } from './auth.service';
-import { CodeDto, LoginDto } from './dto';
+import { AcceptDto, CodeDto, InviteDto, LoginDto } from './dto';
 import { COOKIE, type AuthUser } from './auth.types';
 import { CurrentUser, PreMfa, Public } from './decorators';
 
@@ -18,6 +18,24 @@ export class AuthController {
   @HttpCode(200)
   async login(@Body() dto: LoginDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
     const r = await this.auth.login(dto.email, dto.password, req.ip ?? '', String(req.headers['user-agent'] ?? ''));
+    res.cookie(COOKIE, r.token, cookieOpts);
+    return { next: r.next };
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('invitation/check')
+  @HttpCode(200)
+  checkInvitation(@Body() dto: InviteDto) { return this.auth.checkInvitation(dto.token); }
+
+  // Le lien choisit le mot de passe, puis la session ouverte ne permet QUE de
+  // configurer la double authentification (comme après une première connexion).
+  @Public()
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Post('invitation/accept')
+  @HttpCode(200)
+  async acceptInvitation(@Body() dto: AcceptDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const r = await this.auth.acceptInvitation(dto.token, dto.password, req.ip ?? '', String(req.headers['user-agent'] ?? ''));
     res.cookie(COOKIE, r.token, cookieOpts);
     return { next: r.next };
   }

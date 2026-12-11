@@ -18,7 +18,7 @@ const BRANDS: { key: string; cls: string; name: string }[] = [
 function Login() {
   const router = useRouter();
   const params = useSearchParams();
-  const [step, setStep] = useState<'pwd' | 'setup' | 'code'>(params.get('step') === 'code' ? 'code' : 'pwd');
+  const [step, setStep] = useState<'pwd' | 'setup' | 'code'>(params.get('step') === 'code' ? 'code' : params.get('step') === 'setup' ? 'setup' : 'pwd');
   const [email, setEmail] = useState('');
   const [pwd, setPwd] = useState('');
   const [show, setShow] = useState(false);
