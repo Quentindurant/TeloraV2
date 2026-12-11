@@ -1,19 +1,11 @@
 'use client';
-import { Suspense, useEffect, useMemo, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Check, Eye, EyeOff, Loader2, ShieldCheck } from 'lucide-react';
 import { api } from '@/lib/api';
 import { AppRoot } from '@/components/AppRoot';
 import { Mark } from '@/components/Mark';
 import { AnimatedSymbol, WazoPill, Wordmark } from '@/components/Brand';
-
-// Marque blanche : l'adresse saisie suffit a afficher l'espace du partenaire.
-const BRANDS: { key: string; cls: string; name: string }[] = [
-  { key: 'vip', cls: 'br-vip', name: 'VIP Telecom' },
-  { key: 'highcom', cls: 'br-hc', name: 'HighCom' },
-  { key: 'inherent', cls: 'br-inh', name: 'INHERENT' },
-  { key: 'itadept', cls: 'br-ita', name: 'ITAdept' },
-];
 
 function Login() {
   const router = useRouter();
@@ -29,11 +21,6 @@ function Login() {
   const [state, setState] = useState<'idle' | 'loading' | 'ok' | 'error'>('idle');
   const [err, setErr] = useState('');
   const [errN, setErrN] = useState(0);
-
-  const brand = useMemo(() => {
-    const dom = email.toLowerCase().split('@')[1] ?? '';
-    return BRANDS.find((b) => dom.includes(b.key)) ?? null;
-  }, [email]);
 
   useEffect(() => {
     if (step === 'setup' && !qr) api('/auth/totp/setup', { method: 'POST', body: {} }).then(setQr).catch((e) => fail(e.message));
@@ -72,13 +59,12 @@ function Login() {
   );
 
   return (
-    <AppRoot extra={`sc-all ${brand?.cls ?? 'br-gc'}`}>
+    <AppRoot extra="sc-all br-gc">
       <div className="lg scr">
         <div className="brandp">
-          {!brand && <div className="phx-gc"><AnimatedSymbol /></div>}
-          {!brand && <div className="phx-top"><Wordmark className="phw big" /></div>}
-          <div className="mono2" key={brand?.name ?? 'gc'}>{brand ? brand.name.charAt(0) : 'GC'}</div>
-          <div><h1>Espace<br />{brand?.name ?? 'GC Développement'}</h1><p>Ta téléphonie, tes clients, ta marque.</p></div>
+          <div className="phx-gc"><AnimatedSymbol /></div>
+          <div className="phx-top"><Wordmark className="phw big" /></div>
+          <div><h1>Espace<br />GC Développement</h1><p>Ta téléphonie, tes clients, ta marque.</p></div>
           <div className="pw2"><Mark size={16} />Opéré avec Telora</div>
         </div>
         <div className="lr">
