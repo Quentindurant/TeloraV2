@@ -10,6 +10,7 @@ import { AppRoot, ThemeToggle, Toast, useTheme } from '@/components/AppRoot';
 import { useMe } from '@/components/Shell';
 import { WazoPill } from '@/components/Brand';
 import { buildServices, hueOf, iniOf } from '@/components/services/engine';
+import { OpsTab, OPS_TABS } from '@/components/ops/OpsTab';
 import { FilesView, GrpView, HorView, InspectorView, NumsView, PlanView, SndView, SviView, TopBarsView, UsersView, VmView } from '@/components/services/views';
 
 interface Client { id: string; name: string; city: string; mainNumber: string | null; partner: { id: string; name: string; color: string }; internalNote: string | null }
@@ -22,19 +23,21 @@ type Ic = React.ComponentType<{ size?: number }>;
 const GR: [string, [string, string, Ic, string, [string, string, boolean][]][]][] = [
   ['Le client', [
     ['ov', 'Vue d’ensemble', Home, 'L’état du client en un coup d’œil, et les raccourcis du quotidien.', [['ov', 'Vue d’ensemble', true]]],
-    ['postes', 'Postes', Phone, 'Les téléphones : attribution, provisionnement et touches de fonction.', [['postes', 'Postes', true], ['prov', 'À attribuer', false], ['keys', 'Touches de fonction', false]]],
-    ['users', 'Utilisateurs', Users, 'Les personnes : leurs groupes, leur messagerie et leur renvoi.', [['users', 'Utilisateurs', true], ['pres', 'Présence et renvois', false], ['lines', 'Lignes SIP', false], ['filt', 'Patron et secrétaire', false]]]]],
+    ['postes', 'Postes', Phone, 'Les téléphones : attribution, provisionnement et touches de fonction.', [['postes', 'Postes', true], ['prov', 'À attribuer', true], ['keys', 'Touches de fonction', true]]],
+    ['users', 'Utilisateurs', Users, 'Les personnes : leurs groupes, leur messagerie et leur renvoi.', [['users', 'Utilisateurs', true], ['pres', 'Présence et renvois', true], ['lines', 'Lignes SIP', true], ['filt', 'Patron et secrétaire', true]]]]],
   ['Les appels', [
     ['plan', 'Plan d’appel', GitFork, 'Le chemin d’un appel, du numéro composé jusqu’au poste qui sonne.', [['plan', 'Chemin des appels', true], ['nums', 'Numéros entrants', true], ['hor', 'Horaires', true]]],
-    ['feat', 'Features', Users, 'Qui décroche quand ça sonne : groupes, files, SVI, standard et interception.', [['grp', 'Groupes', true], ['files', 'Files d’attente', true], ['svi', 'SVI', true], ['sb', 'Standard', false], ['pick', 'Interception', false]]],
+    ['feat', 'Features', Users, 'Qui décroche quand ça sonne : groupes, files, SVI, standard et interception.', [['grp', 'Groupes', true], ['files', 'Files d’attente', true], ['svi', 'SVI', true], ['sb', 'Standard', true], ['pick', 'Interception', true]]],
     ['sons', 'Sons et messageries', Voicemail, 'Les boîtes vocales et tout ce que l’appelant entend : musiques et annonces.', [['vm', 'Boîtes vocales', true], ['vmopt', 'Options des messageries', true], ['snd', 'Musiques et annonces', true]]],
-    ['serv', 'Services', Star, 'Les petites fonctions du site, chacune avec son code.', [['conf', 'Conférences', false], ['park', 'Parking', false], ['page', 'Interphone', false], ['dir', 'Annuaire', false], ['fax', 'Fax', false], ['codes', 'Codes de service', false]]]]],
+    ['serv', 'Services', Star, 'Les petites fonctions du site, chacune avec son code.', [['conf', 'Conférences', true], ['park', 'Parking', true], ['page', 'Interphone', true], ['dir', 'Annuaire', true], ['fax', 'Fax', true], ['codes', 'Codes de service', true]]]]],
   ['Le suivi', [
-    ['act', 'Activité', BarChart3, 'Ce qui se passe maintenant, et ce qui s’est passé.', [['live', 'En direct', false], ['cdr', 'Journal d’appels', false], ['rec', 'Enregistrements', false], ['stats', 'Rapports', false]]],
-    ['sec', 'Sécurité', Shield, 'Droits d’appel, liste noire et alertes contre la fraude.', [['perm', 'Droits d’appel', false], ['block', 'Liste noire', false], ['alerts', 'Alertes', false]]],
+    ['act', 'Activité', BarChart3, 'Ce qui se passe maintenant, et ce qui s’est passé.', [['live', 'En direct', true], ['cdr', 'Journal d’appels', true], ['rec', 'Enregistrements', true], ['stats', 'Rapports', true]]],
+    ['sec', 'Sécurité', Shield, 'Droits d’appel, liste noire et alertes contre la fraude.', [['perm', 'Droits d’appel', true], ['block', 'Liste noire', true], ['alerts', 'Alertes', true]]],
     ['hist', 'Historique', ScrollText, 'Qui a fait quoi, et revenir à une version publiée.', [['jr', 'Journal des actions', true], ['backup', 'Versions', true]]],
-    ['racc', 'Raccordement', Route, 'Trunks et sorties opérateur. Réservé au staging et au support.', [['out', 'Trunks et sorties', false]]]]],
+    ['racc', 'Raccordement', Route, 'Trunks et sorties opérateur. Réservé au staging et au support.', [['out', 'Trunks et sorties', true]]]]],
 ];
+// Le raccordement (trunks) est réservé aux équipes GC.
+const grFor = (gc: boolean) => GR.map(([h, it]) => [h, it.filter((x) => gc || x[0] !== 'racc')] as typeof GR[number]);
 const ITEMS = GR.flatMap(([, it]) => it);
 const groupOf = (tab: string) => ITEMS.find((g) => g[4].some((x) => x[0] === tab)) ?? ITEMS[0];
 
@@ -151,7 +154,7 @@ function ClientView({ id }: { id: string }) {
       <nav className="rail" aria-label="Menu Wazo du client">
         <Link href="/" className="back"><ArrowLeft size={15} />Espace {c?.partner.name ?? ''}</Link>
         <div className="cid"><span className="mg2" style={{ background: c?.partner.color }}>{c?.partner.name.charAt(0) ?? '·'}</span><span><b>{c?.name ?? '…'}</b><small>{c?.city}</small></span></div>
-        {GR.map(([head, items]) => (
+        {grFor(me.kind === 'GC').map(([head, items]) => (
           <div key={head} style={{ display: 'contents' }}>
             <p className="rg">{head}</p>
             {items.map(([gid, l, I, , subs]) => <button key={gid} className={`mi ${G[0] === gid ? 'on' : ''} ${subs.some((x) => x[2]) ? '' : 'soon'}`} onClick={() => go(subs[0][0])}><I size={16} /><span>{l}</span></button>)}
@@ -187,6 +190,8 @@ function ClientView({ id }: { id: string }) {
           <div className="tab2" key={tab}>
             {!sub[2] && (
               <div className="node t-ext" style={{ maxWidth: 600 }}><span className="ni"><Clock size={17} /></span><span className="nt"><b>{sub[1]} : pas encore branché sur Wazo</b><small>Cet écran arrive dans un prochain lot. Il existe dans la maquette, mais ici rien n’est affiché tant qu’il ne lit pas les vraies données de Wazo.</small></span></div>)}
+            {OPS_TABS.includes(tab) && c && (tab !== 'out' || me.kind === 'GC') && (
+              <OpsTab tab={tab} id={id} isGc={me.kind === 'GC'} say={say} onPoste={(ext) => { const p = postes?.find((x) => x.ext === ext); setState({ tab: 'postes' }); if (p) setSel(p); }} />)}
             {sub[2] && needsCfg && !SX && (cfgErr ? <p className="err">{cfgErr}</p> : <p className="loading"><span className="spin" style={{ display: 'inline-grid' }}><Loader2 size={16} /></span>Lecture de la configuration dans Wazo…</p>)}
 
             {tab === 'ov' && SX && (<>

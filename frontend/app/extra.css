@@ -8,3 +8,21 @@ a.crow,a.mi,a.back{color:inherit;text-decoration:none}
 .sp .mg{color:#fff}
 .sbn button.soon{opacity:.55}.sbn button.soon::after{content:" ·";color:var(--mute)}
 .nin{height:38px;width:180px;padding:0 12px;border-radius:99px;font-size:13.5px}
+/* Écrans d'exploitation (lot « téléphonie complète ») */
+.opsbar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:-6px 0 16px}
+.livep{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--mute)}
+.livep i{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 0 color-mix(in srgb,var(--ok) 60%,transparent);animation:livep 2s cubic-bezier(.2,.8,.2,1) infinite}
+@keyframes livep{70%{box-shadow:0 0 0 8px transparent}100%{box-shadow:0 0 0 0 transparent}}
+.hint.warn2{color:var(--warn);margin:0 0 14px}
+.empty2{padding:8px 0 4px}
+.node.asg{flex-wrap:wrap;gap:10px}.node.asg .nt{flex:1;min-width:200px}.node.asg select.in,.flow .node select.in,.annN select.in{height:34px;font-size:13px;padding:0 10px;margin-top:4px}
+.okN.on .sw3{background:var(--ok)}.okN.on .pt{color:var(--ok)}.okN.part .sw3{background:var(--warn)}.okN.part .sw3 i{transform:translateX(8px)}
+.annN.need{border-color:var(--warn);box-shadow:0 0 0 3px color-mix(in srgb,var(--warn) 18%,transparent)}
+.kN.bad2{border-color:var(--bad)}
+.node.off2{opacity:.55;filter:saturate(.4)}
+.lv2.ring .t-call .ni{animation:ringy .9s cubic-bezier(.36,.07,.19,.97) infinite}
+@keyframes ringy{0%,60%,100%{transform:rotate(0)}10%,30%{transform:rotate(-12deg)}20%,40%{transform:rotate(12deg)}}
+.permN:disabled{cursor:not-allowed;opacity:.7}
+.pu small{color:var(--mute);font-size:11.5px}
+@media (prefers-reduced-motion:reduce){.livep i,.lv2.ring .t-call .ni{animation:none}}
+.trk{display:flex;flex-wrap:wrap;gap:12px}
