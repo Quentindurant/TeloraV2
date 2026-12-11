@@ -74,7 +74,56 @@ model Client {
   wazoContext     String
   mainNumber      String?
   internalNote    String?
+  // Ce que Wazo ne sait pas garder : libellés des fermetures exceptionnelles,
+  // personnes qui consultent une boîte partagée, boîte d'un groupe.
+  meta            Json?
   createdAt       DateTime @default(now())
+  draft           ConfigDraft?
+  versions        ConfigVersion[]
+  closures        Closure[]
+}
+
+// Brouillon de configuration d'un client : rien n'est envoyé à Wazo tant
+// qu'il n'est pas publié. Un seul brouillon partagé par client.
+model ConfigDraft {
+  clientId    String   @id
+  client      Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  data        Json
+  updatedAt   DateTime @updatedAt
+  updatedById String?
+  updatedBy   String
+}
+
+// Chaque publication garde la configuration complète publiée et la liste
+// lisible des changements : on peut la remettre dans le brouillon.
+model ConfigVersion {
+  id         String   @id @default(uuid())
+  clientId   String
+  client     Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  at         DateTime @default(now())
+  actorName  String
+  changes    Json
+  snapshot   Json
+
+  @@index([clientId, at])
+}
+
+// Fermeture immédiate en cours (urgence) : appliquée tout de suite dans Wazo,
+// hors brouillon. Le serveur rouvre seul à l'heure prévue.
+model Closure {
+  id          String    @id @default(uuid())
+  clientId    String
+  client      Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  startedAt   DateTime  @default(now())
+  until       DateTime?
+  untilLabel  String
+  sound       String?
+  actorName   String
+  scheduleId  Int
+  previous    Json
+  endedAt     DateTime?
+
+  @@index([clientId, endedAt])
 }
 
 // Historique : qui a fait quoi, quand, avant et apres. Ajout seul : un

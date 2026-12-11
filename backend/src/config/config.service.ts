@@ -1,0 +1,187 @@
+import { BadRequestException, ConflictException, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from '../prisma/prisma.service';
+import { WazoService } from '../wazo/wazo.service';
+import { AuditService } from '../audit/audit.service';
+import { ClientsService } from '../clients/clients.service';
+import type { AuthUser } from '../auth/auth.types';
+import type { Config, Meta } from './config.types';
+import { fmtNum, fromDest, hhmm, planSteps, readConfig, remapIds } from './wazo-config';
+
+// Accès typé aux tables ajoutées par la migration 0002 (le client Prisma est
+// régénéré à la construction de l'image).
+type Db = PrismaService & { configDraft: any; configVersion: any; closure: any };
+
+const UNTIL: Record<string, string> = { '1h': 'pendant 1 heure', '14': 'jusqu’à 14 h', dem: 'jusqu’à demain à l’ouverture', man: 'jusqu’à réouverture manuelle' };
+
+@Injectable()
+export class ConfigService implements OnModuleInit, OnModuleDestroy {
+  private log = new Logger('Config');
+  private timer: NodeJS.Timeout | null = null;
+  private running = new Set<string>();
+  constructor(private prisma: PrismaService, private wazo: WazoService, private audit: AuditService, private clients: ClientsService) {}
+  private get db() { return this.prisma as Db; }
+
+  onModuleInit() { this.timer = setInterval(() => this.reopenExpired().catch((e) => this.log.warn(`Réouverture automatique : ${e.message}`)), 60_000); }
+  onModuleDestroy() { if (this.timer) clearInterval(this.timer); }
+
+  private async published(user: AuthUser, id: string) {
+    const c = await this.clients.get(user, id);
+    const postes = await this.clients.postes(user, id).catch(() => []);
+    return { c, ...(await readConfig(this.wazo, c as any, postes)) };
+  }
+
+  async get(user: AuthUser, id: string) {
+    const { c, cfg } = await this.published(user, id);
+    const [draft, versions, closure] = await Promise.all([
+      this.db.configDraft.findUnique({ where: { clientId: c.id } }),
+      this.db.configVersion.findMany({ where: { clientId: c.id }, orderBy: { at: 'desc' }, take: 30, select: { id: true, at: true, actorName: true, changes: true } }),
+      this.db.closure.findFirst({ where: { clientId: c.id, endedAt: null }, orderBy: { startedAt: 'desc' } }),
+    ]);
+    return { published: cfg, draft: draft?.data ?? null, draftBy: draft?.updatedBy ?? null, draftAt: draft?.updatedAt ?? null, versions,
+      closure: closure ? { at: closure.startedAt, untilLabel: closure.untilLabel, sound: closure.sound, actorName: closure.actorName } : null };
+  }
+
+  async saveDraft(user: AuthUser, id: string, data: Config) {
+    const c = await this.clients.get(user, id);
+    if (!data || !Array.isArray((data as any).grp) || !(data as any).plan) throw new BadRequestException('Brouillon illisible');
+    await this.db.configDraft.upsert({ where: { clientId: c.id }, create: { clientId: c.id, data, updatedById: user.id, updatedBy: user.name }, update: { data, updatedById: user.id, updatedBy: user.name } });
+    return { ok: true };
+  }
+
+  async discard(user: AuthUser, id: string, ip: string) {
+    const c = await this.clients.get(user, id);
+    await this.db.configDraft.deleteMany({ where: { clientId: c.id } });
+    await this.audit.log({ actorId: user.id, actorName: user.name, action: 'Brouillon abandonné', clientId: c.id, ip });
+    return { ok: true };
+  }
+
+  // Publication : on relit Wazo, on calcule les différences avec le brouillon,
+  // on les applique dans l'ordre. Chaque opération est tracée ; à la première
+  // erreur on s'arrête et le brouillon garde ce qui reste à publier.
+  async publish(user: AuthUser, id: string, changes: { s: string; l: string }[], ip: string) {
+    const { c, cfg: P, ctx } = await this.published(user, id);
+    if (this.running.has(c.id)) throw new ConflictException('Une publication est déjà en cours pour ce client');
+    const draft = await this.db.configDraft.findUnique({ where: { clientId: c.id } });
+    if (!draft) throw new BadRequestException('Rien à publier');
+    const D = draft.data as Config;
+    const open = await this.db.closure.findFirst({ where: { clientId: c.id, endedAt: null } });
+    const extra = (open?.previous as any)?.added ?? [];
+    const { steps, ids, meta } = planSteps(this.wazo, P, D, ctx, (c as any).meta ?? {}, extra);
+    this.running.add(c.id);
+    const done: string[] = [];
+    try {
+      for (const s of steps) {
+        try { await s.run(); done.push(s.l); }
+        catch (e) {
+          const msg = (e as Error).message;
+          await this.audit.log({ actorId: user.id, actorName: user.name, action: `Publication interrompue : ${s.l}`, clientId: c.id, ip, ok: false, after: { erreur: msg, faites: done } });
+          // Ce qui a déjà été créé garde son identifiant Wazo dans le brouillon.
+          if (ids.size) await this.db.configDraft.update({ where: { clientId: c.id }, data: { data: remapIds(D, ids) } });
+          return { ok: false, done, failed: s.l, error: msg };
+        }
+      }
+      const snapshot = remapIds(D, ids);
+      await this.prisma.client.update({ where: { id: c.id }, data: { meta: remapIds(meta, ids) as Prisma.InputJsonValue } });
+      await this.db.configVersion.create({ data: { clientId: c.id, actorName: user.name, changes: (changes ?? []).slice(0, 200), snapshot } });
+      await this.db.configDraft.deleteMany({ where: { clientId: c.id } });
+      await this.audit.log({ actorId: user.id, actorName: user.name, action: `Publication : ${changes?.length ?? steps.length} changement(s)`, clientId: c.id, ip, after: { operations: done } });
+      return { ok: true, done };
+    } finally { this.running.delete(c.id); }
+  }
+
+  async restore(user: AuthUser, id: string, versionId: string, ip: string) {
+    const c = await this.clients.get(user, id);
+    const v = await this.db.configVersion.findFirst({ where: { id: versionId, clientId: c.id } });
+    if (!v) throw new BadRequestException('Version introuvable');
+    await this.saveDraft(user, id, v.snapshot as Config);
+    await this.audit.log({ actorId: user.id, actorName: user.name, action: `Version du ${new Date(v.at).toLocaleString('fr-FR')} remise dans le brouillon`, clientId: c.id, ip });
+    return { ok: true };
+  }
+
+  // ---------- fermeture immédiate ----------
+  async close(user: AuthUser, id: string, until: string, sound: string | null, ip: string) {
+    if (!UNTIL[until]) throw new BadRequestException('Durée inconnue');
+    const { c, cfg, ctx } = await this.published(user, id);
+    if (await this.db.closure.findFirst({ where: { clientId: c.id, endedAt: null } })) throw new ConflictException('Le client est déjà fermé');
+    if (!/^h\d+$/.test(cfg.plan.hor)) throw new BadRequestException('Publie d’abord les horaires du plan d’appel');
+    const sid = Number(cfg.plan.hor.slice(1));
+    const sch = await this.wazo.get<any>(`/confd/1.1/schedules/${sid}`, ctx.tenant);
+    const now = new Date(Date.now()), end = this.untilDate(until, now, cfg);
+    const added = this.dayPeriods(now, end, sch.closed_destination);
+    const path = sound ? ctx.sndPath.get(sound) ?? null : null;
+    const planNums = cfg.nums.filter((n) => n.d?.t === 'plan').map((n) => n.id.slice(1));
+    const greetings: Record<string, string | null> = {};
+    await this.wazo.put(`/confd/1.1/schedules/${sid}`, { ...sch, exceptional_periods: [...(sch.exceptional_periods ?? []), ...added] }, ctx.tenant);
+    if (path) for (const n of planNums) { const inc = await this.wazo.get<any>(`/confd/1.1/incalls/${n}`, ctx.tenant); greetings[n] = inc.greeting_sound ?? null; await this.wazo.put(`/confd/1.1/incalls/${n}`, { ...inc, greeting_sound: path }, ctx.tenant); }
+    await this.db.closure.create({ data: { clientId: c.id, until: until === 'man' ? null : end, untilLabel: UNTIL[until], sound, actorName: user.name, scheduleId: sid, previous: { periods: sch.exceptional_periods ?? [], added, greetings } } });
+    await this.audit.log({ actorId: user.id, actorName: user.name, action: `Fermeture immédiate, ${UNTIL[until]}`, clientId: c.id, ip });
+    return { ok: true };
+  }
+
+  async reopen(user: AuthUser | null, id: string, ip = '') {
+    const c = user ? await this.clients.get(user, id) : await this.prisma.client.findUniqueOrThrow({ where: { id } });
+    const cl = await this.db.closure.findFirst({ where: { clientId: c.id, endedAt: null } });
+    if (!cl) return { ok: true };
+    const prev = cl.previous as any;
+    const sch = await this.wazo.get<any>(`/confd/1.1/schedules/${cl.scheduleId}`, c.wazoTenantUuid);
+    const addedKeys = new Set((prev.added ?? []).map((p: any) => JSON.stringify([p.hours_start, p.hours_end, p.month_days, p.months])));
+    const keep = (sch.exceptional_periods ?? []).filter((p: any) => !addedKeys.has(JSON.stringify([p.hours_start, p.hours_end, p.month_days, p.months])));
+    await this.wazo.put(`/confd/1.1/schedules/${cl.scheduleId}`, { ...sch, exceptional_periods: keep }, c.wazoTenantUuid);
+    for (const [n, g] of Object.entries(prev.greetings ?? {})) { const inc = await this.wazo.get<any>(`/confd/1.1/incalls/${n}`, c.wazoTenantUuid); await this.wazo.put(`/confd/1.1/incalls/${n}`, { ...inc, greeting_sound: g }, c.wazoTenantUuid); }
+    await this.db.closure.update({ where: { id: cl.id }, data: { endedAt: new Date() } });
+    await this.audit.log({ actorId: user?.id ?? null, actorName: user?.name ?? 'Telora', action: user ? 'Réouverture manuelle' : 'Réouverture automatique', clientId: c.id, ip });
+    return { ok: true };
+  }
+
+  private async reopenExpired() {
+    const due = await this.db.closure.findMany({ where: { endedAt: null, until: { lt: new Date() } } });
+    for (const d of due) await this.reopen(null, d.clientId);
+  }
+
+  private untilDate(u: string, now: Date, cfg: Config) {
+    const d = new Date(now);
+    if (u === '1h') return new Date(now.getTime() + 3600_000);
+    if (u === '14') { d.setHours(14, 0, 0, 0); return d <= now ? new Date(now.getTime() + 3600_000) : d; }
+    if (u === 'dem') { const h = cfg.hor.find((x) => x.id === cfg.plan.hor); d.setDate(d.getDate() + 1); const wd = (d.getDay() + 6) % 7; const first = h?.days[wd]?.[0]?.[0] ?? 9; d.setHours(Math.floor(first), Math.round((first % 1) * 60), 0, 0); return d; }
+    d.setDate(d.getDate() + 7); d.setHours(23, 59, 0, 0); return d;
+  }
+
+  // Une période exceptionnelle par jour entre maintenant et la fin, vers la destination « Fermé ».
+  private dayPeriods(from: Date, to: Date, destination: any) {
+    const out: any[] = []; const d = new Date(from);
+    while (d < to) {
+      const end = new Date(d); end.setHours(23, 59, 0, 0);
+      const stop = to < end ? to : end;
+      out.push({ hours_start: hhmm(d.getHours() + d.getMinutes() / 60), hours_end: hhmm(stop.getHours() + stop.getMinutes() / 60), week_days: [1, 2, 3, 4, 5, 6, 7], month_days: [d.getDate()], months: [d.getMonth() + 1], destination });
+      d.setDate(d.getDate() + 1); d.setHours(0, 0, 0, 0);
+    }
+    return out;
+  }
+
+  // ---------- sons : envoi direct (un fichier n'a pas de sens en brouillon) ----------
+  async upload(user: AuthUser, id: string, kind: 'moh' | 'ann', name: string, file: Buffer, ip: string) {
+    const c = await this.clients.get(user, id);
+    const clean = name.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9 _-]/g, '').trim().replace(/\s+/g, '-').slice(0, 60) || 'son';
+    if (!file?.length) throw new BadRequestException('Fichier vide');
+    if (kind === 'moh') {
+      const m = await this.wazo.post<any>('/confd/1.1/moh', { label: name.slice(0, 120), mode: 'files' }, c.wazoTenantUuid);
+      await this.wazo.raw('PUT', `/confd/1.1/moh/${m.uuid}/files/${clean}.wav`, file, c.wazoTenantUuid);
+    } else {
+      await this.wazo.post('/confd/1.1/sounds', { name: 'telora' }, c.wazoTenantUuid).catch(() => null);
+      await this.wazo.raw('PUT', `/confd/1.1/sounds/telora/files/${clean}.wav`, file, c.wazoTenantUuid);
+    }
+    await this.audit.log({ actorId: user.id, actorName: user.name, action: `Son ajouté : ${name}`, clientId: c.id, ip });
+    return { ok: true };
+  }
+
+  async removeSound(user: AuthUser, id: string, sndId: string, ip: string) {
+    const c = await this.clients.get(user, id);
+    if (sndId.startsWith('m:')) await this.wazo.call('DELETE', `/confd/1.1/moh/${sndId.slice(2)}`, { tenant: c.wazoTenantUuid });
+    else if (sndId.startsWith('s:')) { const [cat, f] = sndId.slice(2).split('/'); await this.wazo.call('DELETE', `/confd/1.1/sounds/${encodeURIComponent(cat)}/files/${encodeURIComponent(f)}`, { tenant: c.wazoTenantUuid }); }
+    else throw new BadRequestException('Son inconnu');
+    await this.audit.log({ actorId: user.id, actorName: user.name, action: `Son supprimé`, target: sndId, clientId: c.id, ip });
+    return { ok: true };
+  }
+}
+export { fmtNum, fromDest };
