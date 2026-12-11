@@ -33,6 +33,11 @@ model User {
   active         Boolean     @default(true)
   createdAt      DateTime    @default(now())
   lastLoginAt    DateTime?
+  // Invitation : lien à usage unique pour choisir son mot de passe. Seule
+  // l'empreinte SHA-256 du jeton est gardée ; effacée dès qu'il a servi.
+  inviteHash      String?    @unique
+  inviteExpiresAt DateTime?
+  invitedBy       String?
   sessions       Session[]
 }
 

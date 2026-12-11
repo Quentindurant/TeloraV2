@@ -25,3 +25,14 @@ Chaque push est vérifié par GitHub Actions (types, build, tests contre un faux
 parcours dans un navigateur, images Docker). Chaque push sur `develop` est ensuite
 déployé sur le serveur de démonstration, avec retour automatique à la version
 précédente si Telora ne répond plus. Détails et mise en place : `docs/cicd.md`.
+
+## Comptes
+
+Pas d'inscription libre. Un compte GC ouvre l'écran « Comptes » (menu de gauche de
+l'accueil), saisit le nom, l'adresse et le type (équipe GC ou partenaire, avec le
+partenaire choisi) et obtient un lien d'accès à envoyer. Ce lien sert une seule fois,
+expire après 72 heures, permet de choisir son mot de passe (12 caractères au moins)
+puis impose la double authentification. « Réinitialiser » donne un nouveau lien et
+déconnecte la personne ; « Désactiver » coupe l'accès immédiatement. Tout est tracé
+dans le journal. Le tout premier compte se crée sur le serveur avec
+`docker compose exec backend node dist/seed/create-admin.js adresse "Nom"`.

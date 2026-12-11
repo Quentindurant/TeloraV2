@@ -1,4 +1,4 @@
-import { HttpException, HttpStatus, Injectable, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, HttpException, HttpStatus, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { hash, verify } from '@node-rs/argon2';
 import { authenticator } from 'otplib';
 import { toDataURL } from 'qrcode';
@@ -45,11 +45,35 @@ export class AuthService {
     }
 
     await this.prisma.user.update({ where: { id: user.id }, data: { failedLogins: 0, lockedUntil: null } });
+    return { token: await this.openSession(user.id, ip, ua), next: user.totpEnabled ? 'code' : 'setup' as 'code' | 'setup' };
+  }
+
+  private async openSession(userId: string, ip: string, ua: string) {
     const token = randomBytes(32).toString('base64url');
     await this.prisma.session.create({
-      data: { userId: user.id, tokenHash: createHash('sha256').update(token).digest('hex'), ip, userAgent: ua.slice(0, 300), expiresAt: new Date(Date.now() + SESSION_MS) },
+      data: { userId, tokenHash: createHash('sha256').update(token).digest('hex'), ip, userAgent: ua.slice(0, 300), expiresAt: new Date(Date.now() + SESSION_MS) },
     });
-    return { token, next: user.totpEnabled ? 'code' : 'setup' as 'code' | 'setup' };
+    return token;
+  }
+
+  // Invitation : un lien inconnu, déjà utilisé ou expiré reçoit la même réponse.
+  private async invited(token: string) {
+    const user = await this.prisma.user.findUnique({ where: { inviteHash: createHash('sha256').update(token).digest('hex') } });
+    if (!user || !user.active || !user.inviteExpiresAt || user.inviteExpiresAt.getTime() < Date.now()) throw new NotFoundException('Lien invalide ou expiré');
+    return user;
+  }
+  async checkInvitation(token: string) {
+    const u = await this.invited(token);
+    return { name: u.name, email: u.email };
+  }
+  async acceptInvitation(token: string, password: string, ip: string, ua: string) {
+    const u = await this.invited(token);
+    if (password.toLowerCase().includes(u.email.split('@')[0].toLowerCase())) throw new BadRequestException('Le mot de passe ne doit pas contenir ton adresse');
+    // L'empreinte est effacée dans la même écriture : le lien ne peut servir qu'une fois.
+    const n = await this.prisma.user.updateMany({ where: { id: u.id, inviteHash: u.inviteHash }, data: { passwordHash: await AuthService.hashPassword(password), inviteHash: null, inviteExpiresAt: null, failedLogins: 0, lockedUntil: null } });
+    if (n.count !== 1) throw new NotFoundException('Lien invalide ou expiré');
+    await this.audit.log({ actorId: u.id, actorName: u.name, action: 'Invitation acceptée, mot de passe choisi', ip });
+    return { token: await this.openSession(u.id, ip, ua), next: 'setup' as const };
   }
 
   async setupTotp(u: AuthUser) {
