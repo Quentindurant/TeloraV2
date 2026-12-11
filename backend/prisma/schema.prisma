@@ -63,6 +63,8 @@ model Partner {
   name      String   @unique
   slug      String   @unique
   color     String
+  // Lien avec Synapse (CRM de GC) : identifiant du partenaire dans Synapse.
+  synapseId String?  @unique
   clients   Client[]
   users     User[]
 }
@@ -79,6 +81,9 @@ model Client {
   wazoContext     String
   mainNumber      String?
   internalNote    String?
+  // Lien avec Synapse : identifiant de la fiche client dans Synapse. Sert de clé
+  // pour que la synchronisation soit rejouable sans créer de doublon.
+  synapseId       String?  @unique
   // Ce que Wazo ne sait pas garder : libellés des fermetures exceptionnelles,
   // personnes qui consultent une boîte partagée, boîte d'un groupe.
   meta            Json?

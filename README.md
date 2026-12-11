@@ -36,3 +36,23 @@ puis impose la double authentification. « Réinitialiser » donne un nouveau li
 déconnecte la personne ; « Désactiver » coupe l'accès immédiatement. Tout est tracé
 dans le journal. Le tout premier compte se crée sur le serveur avec
 `docker compose exec backend node dist/seed/create-admin.js adresse "Nom"`.
+
+## Partenaires et clients
+
+Réservé aux équipes GC, depuis l'accueil :
+
+- **Nouveau partenaire** (menu de gauche) : nom, couleur de son espace, et
+  identifiant Synapse s'il existe. « Modifier », en haut de l'espace d'un
+  partenaire, permet de le corriger.
+- **Nouveau client** : partenaire, nom, ville, numéro principal, note interne.
+  Telora crée aussitôt son tenant dans Wazo, avec un contexte interne (numéros
+  100 à 199) et un contexte entrant. Si Wazo refuse une étape, rien n'est gardé.
+  « Modifier », sur la fiche client, corrige ces informations.
+
+Tout est tracé dans l'historique. Liaison avec Synapse : `docs/synapse.md`.
+
+## Installation du serveur
+
+1. `sudo python3 deploy/wazo_service_account.py` : compte de service Telora dans Wazo.
+2. `sudo deploy/install.sh` : `.env`, construction et démarrage.
+3. Premier compte GC : commande `create-admin` ci-dessus.

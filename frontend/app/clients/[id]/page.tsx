@@ -2,18 +2,19 @@
 import { use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
-  AlertTriangle, ArrowLeft, BarChart3, Building2, ChevronRight, Clock, ExternalLink, Eye, GitFork, Home, Loader2, Lock, MapPin, Phone,
+  AlertTriangle, ArrowLeft, BarChart3, Building2, ChevronRight, Clock, ExternalLink, Eye, GitFork, Home, Loader2, Lock, MapPin, Pencil, Phone,
   RefreshCw, RotateCcw, Route, ScrollText, Shield, SlidersHorizontal, Star, Upload, Users, Voicemail, X,
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { AppRoot, ThemeToggle, Toast, useTheme } from '@/components/AppRoot';
-import { useMe } from '@/components/Shell';
+import { useMe, type Partner } from '@/components/Shell';
+import { ClientForm } from '@/components/directory/forms';
 import { WazoPill } from '@/components/Brand';
 import { buildServices, hueOf, iniOf } from '@/components/services/engine';
 import { OpsTab, OPS_TABS } from '@/components/ops/OpsTab';
 import { FilesView, GrpView, HorView, InspectorView, NumsView, PlanView, SndView, SviView, TopBarsView, UsersView, VmView } from '@/components/services/views';
 
-interface Client { id: string; name: string; city: string; mainNumber: string | null; partner: { id: string; name: string; color: string }; internalNote: string | null }
+interface Client { id: string; name: string; city: string; mainNumber: string | null; partner: { id: string; name: string; color: string }; internalNote: string | null; synapseId: string | null; synapseUrl: string | null }
 interface Poste { lineId: number; deviceId: string | null; ext: string; who: string; model: string; mac: string; ip: string | null; st: 'ok' | 'off' | 'fail' | 'none'; detail: string }
 interface Log { id: string; at: string; actorName: string; action: string; target: string | null; ok: boolean }
 interface CfgResp { published: any; draft: any | null; draftBy: string | null; draftAt: string | null; versions: { id: string; at: string; actorName: string; changes: { s: string; l: string }[] }[]; closure: any | null }
@@ -53,6 +54,7 @@ function ClientView({ id }: { id: string }) {
   const [busy, setBusy] = useState('');
   const [toast, setToast] = useState('');
   const [err, setErr] = useState('');
+  const [edit, setEdit] = useState<Partner[] | null>(null);
   // État des écrans « services » : mêmes clés que la maquette.
   const [s, setS] = useState<any>({ tab: 'ov', view: 'sch', draft: null });
   const setState = useCallback((u: any) => setS((st: any) => { const p = typeof u === 'function' ? u(st) : u; return p ? { ...st, ...p } : st; }), []);
@@ -61,16 +63,18 @@ function ClientView({ id }: { id: string }) {
 
   const say = useCallback((t: string) => { setToast(t); setTimeout(() => setToast(''), 3200); }, []);
   const loadPostes = useCallback(() => api<Poste[]>(`/clients/${id}/postes`).then((p) => { setPostes(p); setSel((x) => (x ? p.find((y) => y.lineId === x.lineId) ?? null : null)); }).catch((e) => setErr(e.message)), [id]);
+  const loadC = useCallback(() => api<Client>(`/clients/${id}`).then(setC).catch((e) => setErr(e.status === 404 ? 'Client introuvable.' : e.message)), [id]);
   const loadLogs = useCallback(() => api<Log[]>(`/audit?clientId=${id}`).then(setLogs).catch(() => null), [id]);
   const loadCfg = useCallback(() => api<CfgResp>(`/clients/${id}/config`).then((r) => { setCfg(r); setCfgErr(''); setState({ draft: r.draft }); }).catch((e) => setCfgErr(e.message)), [id, setState]);
 
   useEffect(() => {
     if (!me) return;
-    api<Client>(`/clients/${id}`).then(setC).catch((e) => setErr(e.status === 404 ? 'Client introuvable.' : e.message));
+    loadC();
     loadPostes(); loadLogs(); loadCfg();
     const t = setInterval(loadPostes, 15000);
     return () => clearInterval(t);
-  }, [me, id, loadPostes, loadLogs, loadCfg]);
+  }, [me, id, loadC, loadPostes, loadLogs, loadCfg]);
+  const openEdit = () => api<Partner[]>('/partners').then(setEdit).catch((e) => say(e.message));
 
   async function act(p: Poste, action: 'synchronize' | 'autoprov') {
     if (!p.deviceId) return;
@@ -175,11 +179,16 @@ function ClientView({ id }: { id: string }) {
             </div>
           </div>
           <div className="cacts">
-            <button className="btn internal" onClick={() => say('Liaison Synapse : prochain lot')}><ExternalLink size={16} />Synapse</button>
+            {me.kind === 'GC' && c && <button className="btn internal" onClick={openEdit}><Pencil size={15} />Modifier</button>}
+            {me.kind === 'GC' && (c?.synapseUrl
+              ? <a className="btn internal" href={c.synapseUrl} target="_blank" rel="noopener noreferrer"><ExternalLink size={16} />Synapse</a>
+              : <button className="btn internal" disabled title={c?.synapseId ? 'Adresse de Synapse non configurée sur le serveur' : 'Pas encore relié : renseigne son identifiant Synapse dans Modifier'}><ExternalLink size={16} />Synapse</button>)}
             <button className="pvt2" onClick={() => setPview(!pview)}><Eye size={15} />Vue partenaire</button>
             <ThemeToggle />
           </div>
         </div>
+        {edit && c && <div style={{ margin: '0 0 4px' }}><ClientForm partners={edit} initial={{ id: c.id, name: c.name, city: c.city, partnerId: c.partner.id, mainNumber: c.mainNumber ?? '', internalNote: c.internalNote ?? '', synapseId: c.synapseId ?? '' }}
+          onCancel={() => setEdit(null)} onDone={(_, m) => { setEdit(null); say(m); loadC(); loadLogs(); }} /></div>}
         {c?.internalNote && <div className="notei"><Lock size={16} /><b>Note interne GC</b>{c.internalNote}</div>}
 
         <div className="cb2">

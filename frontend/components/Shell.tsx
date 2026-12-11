@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { api } from '@/lib/api';
 
 export interface Me { id: string; name: string; kind: 'GC' | 'PARTNER'; mfaPassed: boolean }
-export interface Partner { id: string; name: string; color: string; _count: { clients: number } }
+export interface Partner { id: string; name: string; color: string; synapseId?: string | null; _count: { clients: number } }
 
 export function useMe() {
   const router = useRouter();

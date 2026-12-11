@@ -92,6 +92,7 @@ export class WazoService {
   get<T = any>(path: string, tenant?: string) { return this.call<T>('GET', path, { tenant }); }
   post<T = any>(path: string, body: unknown, tenant?: string) { return this.call<T>('POST', path, { tenant, body }); }
   put<T = any>(path: string, body: unknown, tenant?: string) { return this.call<T>('PUT', path, { tenant, body }); }
+  del<T = any>(path: string, tenant?: string) { return this.call<T>('DELETE', path, { tenant }); }
 
   // Etat d'enregistrement SIP de tous les endpoints, depuis Asterisk (wazo-amid).
   async endpointStates(): Promise<Map<string, string>> {

@@ -1,11 +1,13 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { ChevronRight, Eye, Loader2, LogOut, Search, Users } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { Building2, ChevronRight, Eye, Loader2, LogOut, Pencil, Plus, Search, Users } from 'lucide-react';
 import { api } from '@/lib/api';
-import { AppRoot, ThemeToggle, useTheme } from '@/components/AppRoot';
+import { AppRoot, ThemeToggle, Toast, useTheme } from '@/components/AppRoot';
 import { useLogout, useMe, type Partner } from '@/components/Shell';
 import { Lockup } from '@/components/Brand';
+import { ClientForm, PartnerForm } from '@/components/directory/forms';
 
 interface ClientRow { id: string; name: string; city: string; partner: { id: string; name: string; color: string }; total: number; reg: number; off: number; fail: number; wazoOk: boolean; mainNumber: string | null }
 
@@ -18,10 +20,15 @@ function Espace() {
   const [scope, setScope] = useState<string | null>(null);
   const [q, setQ] = useState('');
   const [err, setErr] = useState('');
+  const [form, setForm] = useState<null | 'partner' | 'editPartner' | 'client'>(null);
+  const [toast, setToast] = useState('');
+  const router = useRouter();
+  const say = (t: string) => { setToast(t); setTimeout(() => setToast(''), 3200); };
+  const loadPartners = () => api<Partner[]>('/partners').then(setPartners).catch(() => null);
 
   useEffect(() => {
     if (!me) return;
-    api<Partner[]>('/partners').then(setPartners).catch(() => null);
+    loadPartners();
     const load = () => api<ClientRow[]>('/clients').then(setClients).catch((e) => setErr(e.message));
     load();
     const t = setInterval(load, 15000);
@@ -40,6 +47,7 @@ function Espace() {
   if (!me) return null;
   const sp = partners.find((p) => p.id === scope);
   const total = partners.reduce((s, p) => s + p._count.clients, 0);
+  const gc = me.kind === 'GC';
   return (
     <div className="sh scr" style={sp ? ({ ['--acc' as any]: sp.color } as React.CSSProperties) : undefined}>
       <aside className="side">
@@ -50,6 +58,7 @@ function Espace() {
             <button key={p.id} className={`sp ${scope === p.id ? 'on' : ''}`} onClick={() => setScope(scope === p.id ? null : p.id)}>
               <span className="mg" style={{ background: p.color }}>{p.name.charAt(0)}</span>{p.name}<span className="n">{p._count.clients}</span>
             </button>))}
+          {gc && <button className="sp addp" onClick={() => setForm('partner')}><Plus size={16} />Nouveau partenaire</button>}
         </div>
         <button className="pvt" onClick={() => setPview(!pview)}><Eye size={16} /><span>Voir comme le partenaire</span><span className="sw2" /></button>
         {me.kind === 'GC' && <Link href="/comptes" className="sp"><Users size={16} />Comptes</Link>}
@@ -60,15 +69,26 @@ function Espace() {
         <div className="hdr"><div className="hrow">
           <span className="mg2">{sp ? sp.name.charAt(0) : 'GC'}</span>
           <div><h1>{sp?.name ?? 'GC Développement'}</h1><p>{clients ? <>{alerts.length} points à traiter · <span className="num">{reg}</span> postes enregistrés</> : 'Chargement…'}</p></div>
+          {gc && sp && <button className="btn sm2" onClick={() => setForm('editPartner')}><Pencil size={14} />Modifier</button>}
           <label className="srch"><Search size={16} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Client, ville, partenaire, numéro" aria-label="Rechercher" /></label>
           <ThemeToggle />
         </div></div>
         {pview && <div className="banner"><Eye size={16} />Vue partenaire : les noms des techniciens et les notes internes sont masqués.</div>}
         <div className="body">
-          <section className="blk"><h2>Clients</h2>
+          <section className="blk">
+            <div className="acth"><h2>Clients</h2>{gc && !form && partners.length > 0 && <button className="btn pri" onClick={() => setForm('client')}><Plus size={16} />Nouveau client</button>}</div>
+            {form === 'partner' && <PartnerForm onCancel={() => setForm(null)} onDone={(id, m) => { setForm(null); say(m); loadPartners(); setScope(id); }} />}
+            {form === 'editPartner' && sp && <PartnerForm key={sp.id} initial={{ id: sp.id, name: sp.name, color: sp.color, synapseId: sp.synapseId ?? '' }} onCancel={() => setForm(null)} onDone={(_, m) => { setForm(null); say(m); loadPartners(); }} />}
+            {form === 'client' && <ClientForm partners={sp ? [sp] : partners} onCancel={() => setForm(null)} onDone={(id, m) => { say(m); router.push(`/clients/${id}`); }} />}
             {err && <p className="err">{err}</p>}
             {!clients && !err && <p className="loading"><span className="spin" style={{ display: 'inline-grid' }}><Loader2 size={16} /></span>Lecture de Wazo…</p>}
-            {clients && list.length === 0 && <p className="mute">Aucun client ne correspond à « {q} ».</p>}
+            {clients && scoped.length === 0 && !form && (
+              <div className="empty2"><Building2 size={22} />
+                <b>{partners.length === 0 ? 'Aucun partenaire pour l’instant' : sp ? `Aucun client chez ${sp.name}` : 'Aucun client pour l’instant'}</b>
+                <p>{gc ? (partners.length === 0 ? 'Commence par ajouter un partenaire : chaque client lui sera rattaché.' : 'Crée un client : Telora prépare son espace dans Wazo.') : 'Les équipes GC ajoutent les clients.'}</p>
+                {gc && <button className="btn pri" onClick={() => setForm(partners.length === 0 ? 'partner' : 'client')}><Plus size={16} />{partners.length === 0 ? 'Ajouter un partenaire' : 'Créer un client'}</button>}
+              </div>)}
+            {clients && scoped.length > 0 && list.length === 0 && <p className="mute">Aucun client ne correspond à « {q} ».</p>}
             <div className="stg">{list.map((c) => (
               <Link key={c.id} href={`/clients/${c.id}`} className="crow">
                 <span><b>{c.name}</b><small>{c.city} · {c.partner.name}</small></span>
@@ -87,6 +107,7 @@ function Espace() {
           </section>
         </div>
       </main>
+      <Toast text={toast} />
     </div>
   );
 }
