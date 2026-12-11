@@ -10,3 +10,4 @@ secrets/
 *.pem
 *.key
 *.tsbuildinfo
+__pycache__/

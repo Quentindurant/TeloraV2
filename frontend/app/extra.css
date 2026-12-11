@@ -57,3 +57,21 @@ a.crow,a.mi,a.back{color:inherit;text-decoration:none}
 .body.acb{grid-template-columns:minmax(0,1100px)}
 a.sp{color:inherit;text-decoration:none}
 .acr .mg,.seg2 .mg{border-radius:7px;display:inline-grid;place-items:center;font-weight:800;color:#fff;flex:none}
+
+/* Annuaire : formulaires partenaire et client */
+.dirf .dirh,.dirf .full{grid-column:1/-1}
+.dirh{display:flex;align-items:center;gap:12px}.dirh b{display:block;font-size:15px}.dirh small{color:var(--mute);font-size:12.5px}
+.dirh .mg.pv{width:38px;height:38px;border-radius:12px;font-size:15px;display:inline-grid;place-items:center;color:#fff;font-weight:800;flex:none;transition:background-color .45s cubic-bezier(.2,.8,.2,1),transform .45s cubic-bezier(.34,1.56,.64,1);box-shadow:0 8px 22px -10px var(--acc)}
+.dirf:focus-within .dirh .mg.pv{transform:rotate(-6deg) scale(1.06)}
+.dirf{border-color:color-mix(in srgb,var(--acc) 35%,var(--line));transition:border-color .45s}
+.fl .opt{font-style:normal;font-weight:400;color:var(--mute);font-size:11.5px;margin-left:6px}
+.sws{display:flex;flex-wrap:wrap;gap:9px;margin-top:4px}
+.sws button{width:30px;height:30px;border-radius:10px;border:0;display:grid;place-items:center;color:#fff;cursor:pointer;transition:transform .25s cubic-bezier(.34,1.56,.64,1),box-shadow .25s}
+.sws button:hover{transform:translateY(-2px) scale(1.08)}
+.sws button.on{transform:scale(1.12);box-shadow:0 0 0 3px var(--bg),0 0 0 5px currentColor;color:#fff}
+.sws button.on svg{animation:swpop .35s cubic-bezier(.34,1.56,.64,1)}
+@keyframes swpop{from{transform:scale(0) rotate(-40deg)}to{transform:none}}
+.addp{opacity:.75;border:1px dashed var(--line)}.addp:hover{opacity:1;border-color:var(--acc)}
+.empty2{display:grid;justify-items:start;gap:10px;padding:26px;border:1px dashed var(--line);border-radius:18px;animation:up .4s cubic-bezier(.2,.9,.25,1)}
+.empty2 b{font-size:15px}.empty2 p{margin:0;color:var(--mute);font-size:13px}
+@media (prefers-reduced-motion:reduce){.sws button,.dirh .mg.pv,.sws button.on svg{transition:none;animation:none}}

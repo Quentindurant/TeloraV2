@@ -16,6 +16,12 @@ const { AuthService } = require(path.join(B, 'dist/auth/auth.service.js'));
 const adb = require(path.join(B, 'test/fake-db.js')).fakeDb();
 const auditLog = { log: async (e) => audit.unshift({ id: String(Date.now() + Math.random()), at: new Date().toISOString(), actorName: e.actorName, action: e.action, target: e.target, ok: e.ok ?? true }) };
 const accounts = new AccountsService(adb, auditLog); const authS = new AuthService(adb, auditLog);
+// Annuaire : le vrai DirectoryService sur une base et un Wazo en mémoire.
+const { DirectoryService } = require(path.join(B, 'dist/clients/directory.service.js'));
+const FD = require(path.join(B, 'test/fake-directory.js')).fakeDirectory({ partners: [{ id: 'p1', name: 'VIP Telecom', slug: 'vip', color: '#3563C9', synapseId: null }] });
+const dir = new DirectoryService(FD.db, FD.wazo, auditLog);
+const pOf = (id) => FD.partners.find((p) => p.id === id);
+const asClient = (c) => ({ id: c.id, name: c.name, city: c.city, mainNumber: c.mainNumber, partner: { id: c.partnerId, name: pOf(c.partnerId).name, color: pOf(c.partnerId).color }, internalNote: c.internalNote, synapseId: c.synapseId, synapseUrl: c.synapseId ? `https://synapse.test/clients/${c.synapseId}` : null });
 async function wrap(res, p) { try { send(res, 200, (await p) ?? { ok: true }); } catch (e) { send(res, e.getStatus ? e.getStatus() : 500, { message: e.message }); } }
 
 const U = [['u1', 'Accueil', '101'], ['u2', 'Dr Lefèvre', '102'], ['u3', 'Dr Morin', '103'], ['u4', 'Dr Caillaud', '104'], ['u5', 'Secrétariat', '105']]
@@ -62,8 +68,16 @@ http.createServer((req, res) => {
     const u = req.url.replace(/^\/api/, ''); const b = body && req.headers['content-type']?.includes('json') ? JSON.parse(body) : {};
     if (u === '/auth/me') return send(res, 200, { ...ME, mfaPassed: true });
     if (u.includes('/ops/')) return opsRoute(req, res, u, b);
-    if (u === '/clients') return send(res, 200, [{ id: client.id, name: client.name, city: client.city, partner: client.partner, mainNumber: client.mainNumber, total: 5, reg: 4, off: 1, fail: 0, wazoOk: true }]);
-    if (u === '/partners') return send(res, 200, [{ id: 'p1', name: 'VIP Telecom', slug: 'vip', color: '#3563C9', _count: { clients: 1 } }]);
+    if (u === '/clients' && req.method === 'POST') return wrap(res, dir.createClient(ME, b, '127.0.0.1'));
+    if (u === '/clients') return send(res, 200, [{ id: client.id, name: client.name, city: client.city, partner: client.partner, mainNumber: client.mainNumber, total: 5, reg: 4, off: 1, fail: 0, wazoOk: true },
+      ...FD.clients.map((c) => ({ ...asClient(c), total: 0, reg: 0, off: 0, fail: 0, wazoOk: true }))]);
+    if (u === '/partners' && req.method === 'POST') return wrap(res, dir.createPartner(ME, b, '127.0.0.1'));
+    if (u === '/partners') return send(res, 200, FD.partners.map((p) => ({ ...p, _count: { clients: FD.clients.filter((c) => c.partnerId === p.id).length + (p.id === 'p1' ? 1 : 0) } })));
+    let dm; if ((dm = u.match(/^\/partners\/([\w-]+)$/)) && req.method === 'PATCH') return wrap(res, dir.updatePartner(ME, dm[1], b, '127.0.0.1'));
+    if ((dm = u.match(/^\/clients\/([\w-]+)$/))) {
+      if (req.method === 'PATCH') return wrap(res, dir.updateClient(ME, dm[1], b, '127.0.0.1'));
+      const fc = FD.clients.find((c) => c.id === dm[1]); if (fc) return send(res, 200, asClient(fc));
+    }
     if (u === '/accounts' && req.method === 'GET') return wrap(res, accounts.list(ME));
     if (u === '/accounts' && req.method === 'POST') return wrap(res, accounts.create(ME, b, '127.0.0.1'));
     let am; if ((am = u.match(/^\/accounts\/([\w-]+)\/link$/))) return wrap(res, accounts.relink(ME, am[1], '127.0.0.1'));
@@ -86,7 +100,7 @@ http.createServer((req, res) => {
 }).listen(3001, () => console.log('mock 3001'));
 // Mandataire : /api vers la fausse API, le reste vers Next.
 http.createServer((req, res) => {
-  const target = req.url.startsWith('/api') ? 3001 : 3000;
+  const target = req.url.startsWith('/api') ? 3001 : +(process.env.NEXT_PORT || 3000);
   const p = http.request({ host: '127.0.0.1', port: target, path: req.url, method: req.method, headers: req.headers }, (r) => { res.writeHead(r.statusCode, r.headers); r.pipe(res); });
   req.pipe(p); p.on('error', () => { res.writeHead(502); res.end(); });
 }).listen(3002, () => console.log('proxy 3002'));
