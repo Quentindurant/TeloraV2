@@ -1,66 +1,136 @@
 'use client';
-import { use, useCallback, useEffect, useMemo, useState } from 'react';
+import { use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
-  AlertTriangle, ArrowLeft, BarChart3, BookOpen, Building2, ChevronRight, Clock, Eye, ExternalLink, Fax, Filter, GitFork, Hand, Hash,
-  Headphones, KeyRound, Loader2, Lock, MapPin, Music, Palette, ParkingSquare, Phone, Play, RefreshCw, RotateCcw, Route, ScanLine, ScrollText,
-  Signal, Star, UserCheck, Users, Users2, Video, Voicemail, Volume2, X, XCircle, ListOrdered, Grid3x3, LayoutGrid,
-} from '@/components/icons';
+  AlertTriangle, ArrowLeft, BarChart3, Building2, ChevronRight, Clock, ExternalLink, Eye, GitFork, Home, Loader2, Lock, MapPin, Phone,
+  RefreshCw, RotateCcw, Route, ScrollText, Shield, SlidersHorizontal, Star, Upload, Users, Voicemail, X,
+} from 'lucide-react';
 import { api } from '@/lib/api';
 import { AppRoot, ThemeToggle, Toast, useTheme } from '@/components/AppRoot';
-import { hueOf, initials, useMe } from '@/components/Shell';
+import { useMe } from '@/components/Shell';
+import { WazoPill } from '@/components/Brand';
+import { buildServices, hueOf, iniOf } from '@/components/services/engine';
+import { OpsTab, OPS_TABS } from '@/components/ops/OpsTab';
+import { FilesView, GrpView, HorView, InspectorView, NumsView, PlanView, SndView, SviView, TopBarsView, UsersView, VmView } from '@/components/services/views';
 
 interface Client { id: string; name: string; city: string; mainNumber: string | null; partner: { id: string; name: string; color: string }; internalNote: string | null }
 interface Poste { lineId: number; deviceId: string | null; ext: string; who: string; model: string; mac: string; ip: string | null; st: 'ok' | 'off' | 'fail' | 'none'; detail: string }
-interface WUser { uuid: string; name: string; email: string | null; lines: string[] }
 interface Log { id: string; at: string; actorName: string; action: string; target: string | null; ok: boolean }
-
+interface CfgResp { published: any; draft: any | null; draftBy: string | null; draftAt: string | null; versions: { id: string; at: string; actorName: string; changes: { s: string; l: string }[] }[]; closure: any | null }
 type Ic = React.ComponentType<{ size?: number }>;
-// Le menu complet de la version B. `ready` : branche sur Wazo dans cette version.
-const GROUPS: [string, [string, string, Ic, boolean][]][] = [
-  ['Téléphonie', [['postes', 'Postes', Phone, true], ['prov', 'Autoprovision', ScanLine, false], ['users', 'Utilisateurs', Users, true], ['pres', 'Présence', UserCheck, false], ['lines', 'Lignes', Signal, false], ['nums', 'Numéros entrants', Hash, false], ['out', 'Sorties et trunks', Route, false], ['keys', 'Touches de fonction', LayoutGrid, false]]],
-  ['Acheminement', [['plan', 'Plan d’appel', GitFork, false], ['svi', 'SVI', Grid3x3, false], ['grp', 'Groupes', Users2, false], ['files', 'Files d’attente', ListOrdered, false], ['hor', 'Horaires', Clock, false], ['filt', 'Filtrage patron', Filter, false], ['pick', 'Interception', Hand, false], ['sb', 'Standard', Headphones, false]]],
-  ['Services', [['vm', 'Messageries', Voicemail, false], ['conf', 'Conférences', Video, false], ['park', 'Parking', ParkingSquare, false], ['page', 'Interphone', Volume2, false], ['dir', 'Annuaire', BookOpen, false], ['snd', 'Musique et sons', Music, false], ['fax', 'Fax', Fax, false]]],
-  ['Supervision', [['live', 'Appels en direct', Eye, false], ['rec', 'Enregistrements', Play, false], ['stats', 'Rapports', BarChart3, false], ['alerts', 'Alertes', AlertTriangle, false]]],
-  ['Sécurité et suivi', [['perm', 'Droits d’appel', Lock, false], ['block', 'Liste noire', XCircle, false], ['cdr', 'Journal d’appels', Phone, false], ['backup', 'Versions et sauvegardes', RefreshCw, false], ['codes', 'Codes de service', Star, false], ['jr', 'Journal des actions', ScrollText, true]]],
+
+// Navigation en 11 entrées (maquette Version Phénix). `ready` : branché sur Wazo.
+const GR: [string, [string, string, Ic, string, [string, string, boolean][]][]][] = [
+  ['Le client', [
+    ['ov', 'Vue d’ensemble', Home, 'L’état du client en un coup d’œil, et les raccourcis du quotidien.', [['ov', 'Vue d’ensemble', true]]],
+    ['postes', 'Postes', Phone, 'Les téléphones : attribution, provisionnement et touches de fonction.', [['postes', 'Postes', true], ['prov', 'À attribuer', true], ['keys', 'Touches de fonction', true]]],
+    ['users', 'Utilisateurs', Users, 'Les personnes : leurs groupes, leur messagerie et leur renvoi.', [['users', 'Utilisateurs', true], ['pres', 'Présence et renvois', true], ['lines', 'Lignes SIP', true], ['filt', 'Patron et secrétaire', true]]]]],
+  ['Les appels', [
+    ['plan', 'Plan d’appel', GitFork, 'Le chemin d’un appel, du numéro composé jusqu’au poste qui sonne.', [['plan', 'Chemin des appels', true], ['nums', 'Numéros entrants', true], ['hor', 'Horaires', true]]],
+    ['feat', 'Features', Users, 'Qui décroche quand ça sonne : groupes, files, SVI, standard et interception.', [['grp', 'Groupes', true], ['files', 'Files d’attente', true], ['svi', 'SVI', true], ['sb', 'Standard', true], ['pick', 'Interception', true]]],
+    ['sons', 'Sons et messageries', Voicemail, 'Les boîtes vocales et tout ce que l’appelant entend : musiques et annonces.', [['vm', 'Boîtes vocales', true], ['vmopt', 'Options des messageries', true], ['snd', 'Musiques et annonces', true]]],
+    ['serv', 'Services', Star, 'Les petites fonctions du site, chacune avec son code.', [['conf', 'Conférences', true], ['park', 'Parking', true], ['page', 'Interphone', true], ['dir', 'Annuaire', true], ['fax', 'Fax', true], ['codes', 'Codes de service', true]]]]],
+  ['Le suivi', [
+    ['act', 'Activité', BarChart3, 'Ce qui se passe maintenant, et ce qui s’est passé.', [['live', 'En direct', true], ['cdr', 'Journal d’appels', true], ['rec', 'Enregistrements', true], ['stats', 'Rapports', true]]],
+    ['sec', 'Sécurité', Shield, 'Droits d’appel, liste noire et alertes contre la fraude.', [['perm', 'Droits d’appel', true], ['block', 'Liste noire', true], ['alerts', 'Alertes', true]]],
+    ['hist', 'Historique', ScrollText, 'Qui a fait quoi, et revenir à une version publiée.', [['jr', 'Journal des actions', true], ['backup', 'Versions', true]]],
+    ['racc', 'Raccordement', Route, 'Trunks et sorties opérateur. Réservé au staging et au support.', [['out', 'Trunks et sorties', true]]]]],
 ];
-const TAB = Object.fromEntries(GROUPS.flatMap(([, it]) => it.map(([id, l, I, ready]) => [id, { l, I, ready }])));
+// Le raccordement (trunks) est réservé aux équipes GC.
+const grFor = (gc: boolean) => GR.map(([h, it]) => [h, it.filter((x) => gc || x[0] !== 'racc')] as typeof GR[number]);
+const ITEMS = GR.flatMap(([, it]) => it);
+const groupOf = (tab: string) => ITEMS.find((g) => g[4].some((x) => x[0] === tab)) ?? ITEMS[0];
 
 function ClientView({ id }: { id: string }) {
   const me = useMe();
-  const { pal, setPal, pview, setPview } = useTheme();
+  const { pview, setPview } = useTheme();
   const [c, setC] = useState<Client | null>(null);
   const [postes, setPostes] = useState<Poste[] | null>(null);
-  const [users, setUsers] = useState<WUser[] | null>(null);
   const [logs, setLogs] = useState<Log[] | null>(null);
-  const [tab, setTab] = useState('postes');
+  const [cfg, setCfg] = useState<CfgResp | null>(null);
+  const [cfgErr, setCfgErr] = useState('');
   const [sel, setSel] = useState<Poste | null>(null);
   const [busy, setBusy] = useState('');
   const [toast, setToast] = useState('');
   const [err, setErr] = useState('');
+  // État des écrans « services » : mêmes clés que la maquette.
+  const [s, setS] = useState<any>({ tab: 'ov', view: 'sch', draft: null });
+  const setState = useCallback((u: any) => setS((st: any) => { const p = typeof u === 'function' ? u(st) : u; return p ? { ...st, ...p } : st; }), []);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const saveT = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const loadPostes = useCallback(() => api<Poste[]>(`/clients/${id}/postes`).then((p) => { setPostes(p); setSel((s) => (s ? p.find((x) => x.lineId === s.lineId) ?? null : null)); }).catch((e) => setErr(e.message)), [id]);
+  const say = useCallback((t: string) => { setToast(t); setTimeout(() => setToast(''), 3200); }, []);
+  const loadPostes = useCallback(() => api<Poste[]>(`/clients/${id}/postes`).then((p) => { setPostes(p); setSel((x) => (x ? p.find((y) => y.lineId === x.lineId) ?? null : null)); }).catch((e) => setErr(e.message)), [id]);
   const loadLogs = useCallback(() => api<Log[]>(`/audit?clientId=${id}`).then(setLogs).catch(() => null), [id]);
+  const loadCfg = useCallback(() => api<CfgResp>(`/clients/${id}/config`).then((r) => { setCfg(r); setCfgErr(''); setState({ draft: r.draft }); }).catch((e) => setCfgErr(e.message)), [id, setState]);
 
   useEffect(() => {
     if (!me) return;
     api<Client>(`/clients/${id}`).then(setC).catch((e) => setErr(e.status === 404 ? 'Client introuvable.' : e.message));
-    loadPostes(); loadLogs();
-    api<WUser[]>(`/clients/${id}/utilisateurs`).then(setUsers).catch(() => null);
-    const t = setInterval(loadPostes, 10000);
+    loadPostes(); loadLogs(); loadCfg();
+    const t = setInterval(loadPostes, 15000);
     return () => clearInterval(t);
-  }, [me, id, loadPostes, loadLogs]);
+  }, [me, id, loadPostes, loadLogs, loadCfg]);
 
-  const say = (t: string) => { setToast(t); setTimeout(() => setToast(''), 2800); };
   async function act(p: Poste, action: 'synchronize' | 'autoprov') {
     if (!p.deviceId) return;
     setBusy(action);
-    try {
-      await api(`/clients/${id}/postes/${p.deviceId}/${action}`, { method: 'POST', body: {} });
-      say(action === 'synchronize' ? `Poste ${p.ext} resynchronisé` : `Poste ${p.ext} remis en autoprovision`);
-      loadPostes(); loadLogs();
-    } catch (e: any) { say(`Échec : ${e.message}`); loadLogs(); }
+    try { await api(`/clients/${id}/postes/${p.deviceId}/${action}`, { method: 'POST', body: {} }); say(action === 'synchronize' ? `Poste ${p.ext} resynchronisé` : `Poste ${p.ext} remis en autoprovision`); loadPostes(); loadLogs(); }
+    catch (e: any) { say(`Échec : ${e.message}`); loadLogs(); }
     setBusy('');
+  }
+
+  // Environnement du moteur : tout ce qui touche au serveur passe par ici.
+  const env = useMemo(() => {
+    if (!cfg || !c) return null;
+    const PUBC = cfg.published;
+    const U = PUBC.users.map((u: any) => ({ ...u, ini: iniOf(u.who), hue: hueOf(u.who), rowCls: '', role: u.email || 'Utilisateur',
+      see: () => { const p = postes?.find((x) => x.ext === u.ext); if (p) { setState({ tab: 'postes' }); setSel(p); } } }));
+    const persist = (d: any) => {
+      if (saveT.current) clearTimeout(saveT.current);
+      saveT.current = setTimeout(() => api(`/clients/${id}/draft`, { method: 'PUT', body: { data: d } }).catch((e) => say(`Brouillon non enregistré : ${e.message}`)), 600);
+    };
+    const publish = async (changes: { s: string; l: string }[]) => {
+      if (saveT.current) { clearTimeout(saveT.current); saveT.current = null; }
+      setState({ pubing: 1, pubErr: '' });
+      try {
+        await api(`/clients/${id}/draft`, { method: 'PUT', body: { data: s.draft } });
+        setTimeout(() => setState((st: any) => (st.pubing === 1 ? { pubing: 2 } : null)), 700);
+        const r = await api<{ ok: boolean; error?: string; failed?: string }>(`/clients/${id}/publish`, { method: 'POST', body: { changes } });
+        if (!r.ok) { setState({ pubing: 0, pubErr: `${r.failed} (${r.error})` }); await loadCfg(); loadLogs(); return; }
+        setState({ pubing: 3 });
+        await loadCfg(); loadLogs();
+        setState({ pubing: 4, draft: null, undo: null });
+        setTimeout(() => setState({ pubing: 0, pubOk: Date.now() }), 1100);
+        setTimeout(() => setState((st: any) => (st.pubOk && Date.now() - st.pubOk > 3900 ? { pubOk: 0 } : null)), 5200);
+      } catch (e: any) { setState({ pubing: 0, pubErr: e.message }); }
+    };
+    return {
+      cv: { id, name: c.name, num: c.mainNumber ?? '' }, U, wz: { q: { agents: [], calls: [] } }, PUBC,
+      versions: cfg.versions.map((v) => ({ id: v.id, t: new Date(v.at).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }), n: v.changes.length, diff: v.changes, who: v.actorName })),
+      closure: cfg.closure, persist, publish, say, log: () => undefined,
+      discard: () => api(`/clients/${id}/draft`, { method: 'DELETE' }).then(() => { loadCfg(); loadLogs(); say('Brouillon abandonné, retour à la version publiée'); }).catch((e) => say(e.message)),
+      restore: (vid: string) => api(`/clients/${id}/versions/${vid}/restore`, { method: 'POST', body: {} }).then(() => { loadCfg(); loadLogs(); say('Version remise dans le brouillon, publie pour l’appliquer'); }).catch((e) => say(e.message)),
+      close: (until: string, sound: string) => api(`/clients/${id}/closure`, { method: 'POST', body: { until, sound: sound || undefined } }).then(() => { loadCfg(); loadLogs(); say('Fermé : les appels suivent la branche « Fermé »'); }).catch((e) => say(`Échec : ${e.message}`)),
+      reopen: () => api(`/clients/${id}/closure`, { method: 'DELETE' }).then(() => { loadCfg(); loadLogs(); say('Rouvert : le plan d’appel suit à nouveau les horaires'); }).catch((e) => say(`Échec : ${e.message}`)),
+      pickSound: (sid: string | null) => setState({ tab: 'snd', up: { kind: 'ann', name: '', replace: sid }, ed: null }),
+      removeSound: (sid: string) => api(`/clients/${id}/sounds/${encodeURIComponent(sid)}`, { method: 'DELETE' }).then(() => { loadCfg(); loadLogs(); say('Son supprimé'); }).catch((e) => say(`Échec : ${e.message}`)),
+    };
+  }, [cfg, c, postes, id, s.draft, loadCfg, loadLogs, say, setState]);
+
+  const SX = useMemo(() => (env ? buildServices(env, s, setState) : null), [env, s, setState]);
+
+  async function sendSound() {
+    const f = fileRef.current?.files?.[0];
+    if (!f || !s.up?.name?.trim()) { say('Choisis un fichier et donne-lui un nom'); return; }
+    if (f.size > 10 * 1024 * 1024) { say('Le fichier dépasse 10 Mo'); return; }
+    setState({ upBusy: true });
+    try {
+      const r = await fetch(`/api/clients/${id}/sounds?kind=${s.up.kind}&name=${encodeURIComponent(s.up.name.trim())}`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/octet-stream' }, body: f });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).message || 'Envoi refusé');
+      say('Son ajouté'); setState({ up: null }); loadCfg(); loadLogs();
+    } catch (e: any) { say(`Échec : ${e.message}`); }
+    setState({ upBusy: false });
   }
 
   const reg = postes?.filter((p) => p.st === 'ok').length ?? 0;
@@ -69,23 +139,27 @@ function ClientView({ id }: { id: string }) {
   const stCls = postes?.some((p) => p.st === 'off') ? 'bad' : postes?.some((p) => p.st === 'fail') ? 'warn' : 'ok';
   const blf = useMemo(() => (postes ?? []).filter((p) => sel && p.lineId !== sel.lineId && p.st !== 'none').slice(0, 6), [postes, sel]);
   if (!me) return null;
-  const T = TAB[tab];
+
+  const tab = s.tab as string;
+  const G = groupOf(tab);
+  const GI = G[2];
+  const sub = G[4].find((x) => x[0] === tab)!;
+  const go = (t: string) => setState({ tab: t, ed: null, hsel: null });
+  const V = { sx: SX, simulate: () => setState((st: any) => ({ sim: (st.sim || 0) + 1 })) };
+  const needsCfg = ['users', 'plan', 'nums', 'hor', 'grp', 'files', 'svi', 'vm', 'vmopt', 'snd', 'backup', 'ov'].includes(tab);
+  const dyn = SX ? `${SX.edOn ? 'insp' : ''} ${SX.pb.has ? 'haspb' : ''} ${SX.cl.on || SX.cl.panel ? 'hascl' : ''}` : '';
 
   return (
-    <div className={`cl scr cp-${c?.partner.id ?? ''}`} style={pview && c ? ({ ['--acc' as any]: c.partner.color } as React.CSSProperties) : undefined}>
+    <div className={`cl scr cp-${c?.partner.id ?? ''} ${dyn}`} style={pview && c ? ({ ['--acc' as any]: c.partner.color } as React.CSSProperties) : undefined}>
       <nav className="rail" aria-label="Menu Wazo du client">
         <Link href="/" className="back"><ArrowLeft size={15} />Espace {c?.partner.name ?? ''}</Link>
         <div className="cid"><span className="mg2" style={{ background: c?.partner.color }}>{c?.partner.name.charAt(0) ?? '·'}</span><span><b>{c?.name ?? '…'}</b><small>{c?.city}</small></span></div>
-        {GROUPS.map(([g, items]) => (
-          <div key={g} style={{ display: 'contents' }}>
-            <p className="rg">{g}</p>
-            {items.map(([tid, l, I, ready]) => <button key={tid} className={`mi ${tab === tid ? 'on' : ''} ${ready ? '' : 'soon'}`} onClick={() => setTab(tid)}><I size={16} /><span>{l}</span></button>)}
+        {grFor(me.kind === 'GC').map(([head, items]) => (
+          <div key={head} style={{ display: 'contents' }}>
+            <p className="rg">{head}</p>
+            {items.map(([gid, l, I, , subs]) => <button key={gid} className={`mi ${G[0] === gid ? 'on' : ''} ${subs.some((x) => x[2]) ? '' : 'soon'}`} onClick={() => go(subs[0][0])}><I size={16} /><span>{l}</span></button>)}
           </div>))}
-        <div className="palr"><span><Palette size={14} />Thème</span>
-          <button className={`pa1 ${pal === 'amber' ? 'on' : ''}`} onClick={() => setPal('amber')} aria-label="Thème Ambre" />
-          <button className={`pa2 ${pal === 'ruby' ? 'on' : ''}`} onClick={() => setPal('ruby')} aria-label="Thème Rubis" />
-          <button className={`pa3 ${pal === 'lagoon' ? 'on' : ''}`} onClick={() => setPal('lagoon')} aria-label="Thème Lagon" />
-        </div>
+        <div className="rwz"><WazoPill /></div>
       </nav>
 
       <div className="cm">
@@ -97,7 +171,7 @@ function ClientView({ id }: { id: string }) {
               <div className={`ringk ${stCls}`}><svg width="44" height="44" viewBox="0 0 42 42" aria-hidden="true"><circle className="bg" cx="21" cy="21" r="17" fill="none" strokeWidth="5" /><circle className="fg" cx="21" cy="21" r="17" fill="none" strokeWidth="5" pathLength={100} strokeDasharray={`${pct} 100`} /></svg>
                 <div style={{ display: 'flex', flexDirection: 'column' }}><small>Postes enregistrés</small><b>{postes ? `${reg} / ${total}` : '…'}</b></div></div>
               <div className="kp2 t-call"><small>Numéro principal</small><b className="mono">{c?.mainNumber ?? '-'}</b></div>
-              <div className="kp2 t-user"><small>Utilisateurs</small><b>{users?.length ?? '…'}</b></div>
+              <div className="kp2 t-user"><small>Utilisateurs</small><b>{cfg?.published.users.length ?? '…'}</b></div>
             </div>
           </div>
           <div className="cacts">
@@ -109,11 +183,37 @@ function ClientView({ id }: { id: string }) {
         {c?.internalNote && <div className="notei"><Lock size={16} /><b>Note interne GC</b>{c.internalNote}</div>}
 
         <div className="cb2">
+          {SX && <TopBarsView V={V} />}
+          <div className="gh"><span className="ni big"><GI size={19} /></span><div><h2>{G[1]}</h2><p>{G[3]}</p></div></div>
+          {G[4].length > 1 && <nav className="sbn" aria-label="Sous-parties">{G[4].map(([t, l, ready]) => <button key={t} className={`${tab === t ? 'on' : ''} ${ready ? '' : 'soon'}`} aria-current={tab === t ? 'page' : 'false'} onClick={() => go(t)}>{l}</button>)}</nav>}
+          {cfg?.draftBy && cfg.draftBy !== me.name && SX?.pb.n > 0 && <p className="mute" style={{ fontSize: 12.5, margin: '-10px 0 14px' }}>Brouillon en cours, modifié en dernier par {cfg.draftBy}.</p>}
           <div className="tab2" key={tab}>
-            <div className="th3"><span className="ni big"><T.I size={19} /></span><h2>{T.l}</h2></div>
+            {!sub[2] && (
+              <div className="node t-ext" style={{ maxWidth: 600 }}><span className="ni"><Clock size={17} /></span><span className="nt"><b>{sub[1]} : pas encore branché sur Wazo</b><small>Cet écran arrive dans un prochain lot. Il existe dans la maquette, mais ici rien n’est affiché tant qu’il ne lit pas les vraies données de Wazo.</small></span></div>)}
+            {OPS_TABS.includes(tab) && c && (tab !== 'out' || me.kind === 'GC') && (
+              <OpsTab tab={tab} id={id} isGc={me.kind === 'GC'} say={say} onPoste={(ext) => { const p = postes?.find((x) => x.ext === ext); setState({ tab: 'postes' }); if (p) setSel(p); }} />)}
+            {sub[2] && needsCfg && !SX && (cfgErr ? <p className="err">{cfgErr}</p> : <p className="loading"><span className="spin" style={{ display: 'inline-grid' }}><Loader2 size={16} /></span>Lecture de la configuration dans Wazo…</p>)}
 
-            {!T.ready && (
-              <div className="node t-ext" style={{ maxWidth: 560 }}><span className="ni"><Clock size={17} /></span><span className="nt"><b>Écran pas encore branché sur Wazo</b><small>Il arrive dans un prochain lot. Les écrans branchés aujourd’hui : Postes, Utilisateurs, Journal des actions.</small></span></div>)}
+            {tab === 'ov' && SX && (<>
+              <div className="ovg stg">
+                <button className="ovc" onClick={() => go('postes')}><span className="ovk"><Phone size={15} />Postes enregistrés</span><b className="num">{postes ? `${reg} / ${total}` : '…'}</b><span className="ovs">Voir les postes <ChevronRight size={13} /></span></button>
+                <button className="ovc" onClick={() => go('plan')}><span className="ovk"><GitFork size={15} />Plan d’appel</span><b>{SX.hz.open ? 'Ouvert' : 'Fermé'}</b><span className="ovs">{SX.hz.nowL}</span></button>
+                <button className="ovc" onClick={() => go('vm')}><span className="ovk"><Voicemail size={15} />Messageries</span><b className="num">{SX.vmCount}</b><span className="ovs">boîtes vocales</span></button>
+                <button className="ovc" onClick={() => SX.pb.toggle()}><span className="ovk"><SlidersHorizontal size={15} />Brouillon</span><b className="num">{SX.pb.n}</b><span className="ovs">changement{SX.pb.n > 1 ? 's' : ''} non publié{SX.pb.n > 1 ? 's' : ''}</span></button>
+              </div>
+              <div className="ov2"><section className="ovp"><h3 className="sub3">Vérifications</h3><div className="tl stg">
+                {SX.pb.probs.length === 0 && <p className="mute">Aucun problème détecté dans la configuration.</p>}
+                {SX.pb.probs.slice(0, 5).map((p: any, i: number) => <button key={i} className={`pbq ${p.cls}`} onClick={p.go}><AlertTriangle size={14} /><span>{p.l}</span><ChevronRight size={13} /></button>)}</div></section>
+                <section className="ovp"><h3 className="sub3">Dernières modifications</h3><div className="tl stg">
+                  {(logs ?? []).slice(0, 4).map((l) => <div className="tle" key={l.id}><span className={`av ${hueOf(l.actorName)}`}>{iniOf(l.actorName)}</span><div><b>{l.action}</b><small><span className="mono">{new Date(l.at).toLocaleString('fr-FR')}</span> · {l.actorName}</small></div></div>)}
+                  {logs?.length === 0 && <p className="mute">Rien pour l’instant.</p>}</div></section></div>
+              <h3 className="sub3">Raccourcis</h3><div className="ovq">
+                <button className="btn" onClick={() => go('users')}><Users size={15} />Gérer les utilisateurs</button>
+                <button className="btn" onClick={() => go('hor')}><Clock size={15} />Changer les horaires</button>
+                <button className="btn" onClick={() => go('vm')}><Voicemail size={15} />Régler une messagerie</button>
+                {SX.cl.off ? <button className="btn clbtn" onClick={SX.cl.toggle}><Lock size={14} />Fermer maintenant</button> : <button className="btn" onClick={SX.cl.reopen}><RefreshCw size={14} />Rouvrir maintenant</button>}
+              </div>
+            </>)}
 
             {tab === 'postes' && (<>
               {!postes && !err && <p className="loading"><span className="spin" style={{ display: 'inline-grid' }}><Loader2 size={16} /></span>Lecture de Wazo…</p>}
@@ -122,39 +222,75 @@ function ClientView({ id }: { id: string }) {
               {postes && postes.length > 0 && (
                 <div className="tree3">
                   <div className="node t-call root"><span className="ni"><Building2 size={17} /></span><span className="nt"><span className="pk">Client</span><b>{c?.name}</b><small>{reg} sur {total} postes enregistrés</small></span></div>
-                  <div className="brs stg">
-                    <div className="br3">
-                      <div className="node t-route site"><span className="ni"><MapPin size={17} /></span><span className="nt"><span className="pk">Site</span><b>Site principal</b><small>{reg} / {total} enregistrés</small></span></div>
-                      <div className="leaves">{postes.map((p) => (
-                        <button key={p.lineId} className={`node leaf r-${p.st} ${sel?.lineId === p.lineId ? 'sel' : ''}`} onClick={() => setSel(p)}>
-                          <span className={`dot ${p.st === 'none' ? '' : p.st}`} /><span className="mono lx">{p.ext}</span>
-                          <span className="lw"><b>{p.who}</b><small>{p.model || p.detail}</small></span>
-                          {(p.st === 'off' || p.st === 'fail') && <span className="flag"><AlertTriangle size={14} /></span>}
-                        </button>))}</div>
-                    </div>
-                  </div>
+                  <div className="brs stg"><div className="br3">
+                    <div className="node t-route site"><span className="ni"><MapPin size={17} /></span><span className="nt"><span className="pk">Site</span><b>Site principal</b><small>{reg} / {total} enregistrés</small></span></div>
+                    <div className="leaves">{postes.map((p) => (
+                      <button key={p.lineId} className={`node leaf r-${p.st} ${sel?.lineId === p.lineId ? 'sel' : ''}`} onClick={() => setSel(p)}>
+                        <span className={`dot ${p.st === 'none' ? '' : p.st}`} /><span className="mono lx">{p.ext}</span>
+                        <span className="lw"><b>{p.who}</b><small>{p.model || p.detail}</small></span>
+                        {(p.st === 'off' || p.st === 'fail') && <span className="flag"><AlertTriangle size={14} /></span>}
+                      </button>))}</div>
+                  </div></div>
                 </div>)}
             </>)}
 
-            {tab === 'users' && (
-              <div className="pairs stg">{(users ?? []).map((u) => (
-                <div className="hrow" key={u.uuid}>
-                  <span className="node t-user uN"><span className={`av ${hueOf(u.name)}`}>{initials(u.name)}</span><span className="nt"><b>{u.name}</b><small>{u.email ?? 'Sans e-mail'}</small></span></span>
-                  <span className="hw" />
-                  <button className="node t-call pN" onClick={() => { const p = postes?.find((x) => u.lines.includes(x.ext)); if (p) { setTab('postes'); setSel(p); } }}>
-                    <span className={`dot ${postes?.find((x) => u.lines.includes(x.ext))?.st ?? ''}`} /><span className="mono">{u.lines.join(', ') || 'Aucune ligne'}</span>
-                    <small>{postes?.find((x) => u.lines.includes(x.ext))?.model}</small></button>
-                </div>))}</div>)}
+            {SX && tab === 'users' && <UsersView V={V} />}
+            {SX && tab === 'plan' && <PlanView V={V} />}
+            {SX && tab === 'nums' && <NumsView V={V} />}
+            {SX && tab === 'hor' && <HorView V={V} />}
+            {SX && tab === 'grp' && <GrpView V={V} />}
+            {SX && tab === 'files' && <FilesView V={V} />}
+            {SX && tab === 'svi' && <SviView V={V} />}
+            {SX && tab === 'vm' && <VmView V={V} />}
+
+            {SX && tab === 'vmopt' && (SX.vmo ? (<>
+              <div className="vohead"><span className="node t-svc"><span className="ni"><Voicemail size={16} /></span><span className="nt"><span className="pk">Boîte réglée</span><b>{SX.vmo.name}</b><small className="mono">Boîte {SX.vmo.ext}</small></span></span>
+                <span className="seg vbox">{SX.vmo.pick.map((b: any, i: number) => <button key={i} className={b.cls} onClick={b.pick}>{b.l}</button>)}</span></div>
+              <div className={`vog stg ${SX.vmo.chg}`}>
+                <section className="vos"><h3><Lock size={15} />Accès</h3><Sw l="Demander le code" sub="Même depuis le poste de la personne" v={SX.vmo.ask} /></section>
+                <section className="vos"><h3><Clock size={15} />Messages</h3><Seg l="Messages gardés" o={SX.vmo.maxm} /><Seg l="Langue des annonces" o={SX.vmo.lang} /></section>
+                <section className="vos"><h3><ScrollText size={15} />Notifications</h3><Sw l="Copie par e-mail" v={SX.vmo.mail} />
+                  {SX.vmo.mailOn && <label className="fl" style={{ padding: '6px 0 10px' }}><span>Adresse qui reçoit les messages</span><input className="in" type="email" value={SX.vmo.email} onChange={SX.vmo.setEmail} placeholder="accueil@exemple.fr" /></label>}
+                  <Sw l="Joindre le message audio" sub="Fichier joint à l’e-mail" v={SX.vmo.attach} /><Sw l="Supprimer après l’envoi par e-mail" sub="La boîte reste vide sur le poste" v={SX.vmo.del} /></section>
+              </div>
+              <div className="voact"><button className="btn" onClick={SX.vmo.edit}><SlidersHorizontal size={15} />Ouvrir la fiche de la boîte</button></div>
+              <p className="mute" style={{ fontSize: 12.5 }}>Ces réglages partent dans le brouillon, comme le reste. Les autres options de la maquette (accueil, réécoute, voyant) dépendent du poste ou d’Asterisk et arriveront dans un prochain lot.</p>
+            </>) : <p className="mute">Aucune boîte vocale sur ce client.</p>)}
+
+            {SX && tab === 'snd' && (<>
+              {s.up && (
+                <div className="hbe" style={{ marginBottom: 16 }}>
+                  <b>{s.up.replace ? 'Remplacer le fichier' : 'Ajouter un son'}</b>
+                  <label className="hti"><span>Nom</span><input className="in" style={{ width: 200 }} value={s.up.name} onChange={(e) => setState({ up: { ...s.up, name: e.target.value } })} placeholder="Fermeture" /></label>
+                  <span className="seg">{[['ann', 'Annonce'], ['moh', 'Musique d’attente']].map(([k, l]) => <button key={k} className={s.up.kind === k ? 'on' : ''} onClick={() => setState({ up: { ...s.up, kind: k } })}>{l}</button>)}</span>
+                  <input ref={fileRef} type="file" accept="audio/wav,audio/x-wav,.wav" aria-label="Fichier WAV" />
+                  <span className="ract"><button className="btn pri" disabled={!!s.upBusy} onClick={sendSound}>{s.upBusy ? <span className="spin" style={{ display: 'inline-grid' }}><Loader2 size={15} /></span> : <Upload size={15} />}Envoyer</button>
+                    <button className="ib" onClick={() => setState({ up: null })} aria-label="Fermer"><X size={14} /></button></span>
+                  <p className="mute" style={{ flexBasis: '100%', margin: 0, fontSize: 12 }}>Fichier WAV, 10 Mo au plus. Le son est envoyé à Wazo tout de suite : un fichier n’a pas de sens dans un brouillon.</p>
+                </div>)}
+              <SndView V={V} />
+            </>)}
 
             {tab === 'jr' && (<>
               {logs && logs.length === 0 && <p className="mute">Aucune action sur ce client pour l’instant.</p>}
               <div className="tl stg">{(logs ?? []).map((l) => (
-                <div className="tle" key={l.id}><span className={`av ${l.ok ? hueOf(l.actorName) : 'h0'}`}>{initials(l.actorName)}</span>
+                <div className="tle" key={l.id}><span className={`av ${l.ok ? hueOf(l.actorName) : 'h0'}`}>{iniOf(l.actorName)}</span>
                   <div><b>{l.action}{l.target ? ` · ${l.target}` : ''}{l.ok ? '' : ' (échec)'}</b><small><span className="mono">{new Date(l.at).toLocaleString('fr-FR')}</span> · {l.actorName}</small></div></div>))}</div>
+            </>)}
+
+            {SX && tab === 'backup' && (<>
+              <p className="mute" style={{ margin: '0 0 18px' }}><Clock size={14} /> Chaque publication enregistre une version complète. « Restaurer » la remet dans le brouillon : rien ne change chez Wazo avant de publier.</p>
+              {SX.vers.length === 0 && <p className="mute">Aucune publication depuis Telora pour l’instant.</p>}
+              <div className="vers stg">{SX.vers.map((v: any, i: number) => (
+                <div className="ver" key={v.id}><span className="vd" /><div className="vb"><div className="vh"><span><b>{v.what}</b><small>{v.t} · {v.who}</small></span>
+                  {i === 0 ? <span className="chip">Version actuelle</span> : <button className="btn vrb" onClick={v.restore}><RotateCcw size={14} />Restaurer</button>}</div>
+                  <div className="diffs">{v.diff.map((d: any, j: number) => <span key={j} className={`df ${d.cls}`}><b className="mono">{d.s}</b>{d.l}</span>)}</div></div></div>))}</div>
             </>)}
           </div>
         </div>
       </div>
+
+      {SX && <InspectorView V={V} />}
 
       {sel && (<>
         <div className="scrim" onClick={() => setSel(null)} />
@@ -166,13 +302,20 @@ function ClientView({ id }: { id: string }) {
             <button className="btn" disabled={!!busy} onClick={() => act(sel, 'autoprov')}>{busy === 'autoprov' ? <span className="spin" style={{ display: 'inline-grid' }}><Loader2 size={16} /></span> : <RotateCcw size={16} />}Remettre en autoprovision</button>
             <dl className="dl2"><dt>Modèle</dt><dd>{sel.model}</dd><dt>Adresse MAC</dt><dd className="mono">{sel.mac}</dd><dt>Adresse IP</dt><dd className="mono">{sel.ip ?? '-'}</dd><dt>Ligne</dt><dd className="mono">SIP {sel.ext}</dd></dl>
             {blf.length > 0 && <div><p className="mute" style={{ fontSize: 12.5, marginBottom: 8 }}>Touches de supervision (jamais vers le poste lui-même)</p>
-              <div className="blfk stg">{blf.map((k) => <span className="bk" key={k.lineId}><span className={`av ${hueOf(k.who)}`}>{initials(k.who)}</span>{k.who}<span className={`dot ${k.st}`} /></span>)}</div></div>}
+              <div className="blfk stg">{blf.map((k) => <span className="bk" key={k.lineId}><span className={`av ${hueOf(k.who)}`}>{iniOf(k.who)}</span>{k.who}<span className={`dot ${k.st}`} /></span>)}</div></div>}
           </>) : <p className="mute">Aucun poste physique n’est associé à cette ligne.</p>}
           <p className="mute" style={{ fontSize: 12.5 }}>Chaque action est inscrite au journal avec ton nom et l’heure.</p>
         </aside></>)}
       <Toast text={toast} />
     </div>
   );
+}
+
+function Sw({ l, sub, v }: { l: string; sub?: string; v: any }) {
+  return <div className="vor"><span className="vol"><b>{l}</b>{sub && <small>{sub}</small>}</span><button className={`swo ${v.cls}`} role="switch" aria-checked={v.a} aria-label={l} onClick={v.t}><i /></button></div>;
+}
+function Seg({ l, o }: { l: string; o: any[] }) {
+  return <div className="vor col"><span className="vol"><b>{l}</b></span><span className="seg">{o.map((x, i) => <button key={i} className={x.cls} aria-pressed={x.cur} onClick={x.pick}>{x.l}</button>)}</span></div>;
 }
 
 export default function ClientPage({ params }: { params: Promise<{ id: string }> }) {

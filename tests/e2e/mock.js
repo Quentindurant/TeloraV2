@@ -1,0 +1,76 @@
+// API Telora de test pour la CI : la configuration des services est simulée, les
+// écrans d'exploitation passent par le VRAI OpsService (backend/dist) branché sur
+// un faux Wazo. Ports : 3001 (API), 3002 (mandataire vers Next sur 3000).
+// KIND=PARTNER pour se connecter en partenaire.
+const http = require('http');
+const path = require('path');
+const B = path.join(__dirname, '../../backend');
+require(require.resolve('reflect-metadata', { paths: [B] }));
+const { OpsService } = require(path.join(B, 'dist/ops/ops.service.js'));
+const W = require(path.join(B, 'test/fake-wazo.js')).createWazo();
+const FW = { T: require(path.join(B, 'test/fake-wazo.js')).T, postes: W.postes };
+const fw = W.wazo; let cmeta = {};
+
+const U = [['u1', 'Accueil', '101'], ['u2', 'Dr Lefèvre', '102'], ['u3', 'Dr Morin', '103'], ['u4', 'Dr Caillaud', '104'], ['u5', 'Secrétariat', '105']]
+  .map(([key, who, ext]) => ({ key, who, ext, model: 'Yealink T54W', st: 'ok', email: '' }));
+let published = {
+  grp: [{ id: 'g1', name: 'Accueil', ext: '600', strat: 'all', ring: 20, members: ['u1', 'u2'], vm: '', moh: 'm:moh1', over: { t: 'files', id: 'q1' } },
+        { id: 'g2', name: 'Équipe', ext: '601', strat: 'rr', ring: 15, members: ['u3', 'u4', 'u5'], vm: '', moh: '', over: { t: 'vm', id: 'v8' } }],
+  files: [{ id: 'q1', name: 'Accueil', ext: '650', strat: 'long', max: 2, pos: true, moh: 'm:moh1', agents: ['u1', 'u2', 'u3'], over: { t: 'vm', id: 'v7' } }],
+  svi: [{ id: 'i1', name: 'Menu principal', ext: '', greet: 's:telora/bienvenue', keys: [{ k: '1', d: { t: 'grp', id: 'g1' } }, { k: '2', d: { t: 'user', id: 'u3' } }], timeout: { t: 'grp', id: 'g1' }, invalid: { t: 'vm', id: 'v8' } }],
+  vm: [{ id: 'v1', name: 'Accueil', kind: 'perso', ext: '101', owners: ['u1'], mail: false, email: '', greet: '' },
+       { id: 'v7', name: 'Messagerie Accueil', kind: 'grp', ext: '8600', owners: ['u1', 'u2'], mail: true, email: 'accueil@arcades.fr', greet: '' },
+       { id: 'v8', name: 'Messagerie générale', kind: 'grp', ext: '8000', owners: ['u1'], mail: true, email: 'contact@arcades.fr', greet: '' }],
+  snd: [{ id: 'm:moh1', name: 'Classique doux', kind: 'moh', dur: '1 fichier' }, { id: 's:telora/bienvenue', name: 'bienvenue', kind: 'ann', dur: '' }, { id: 's:telora/fermeture', name: 'fermeture', kind: 'ann', dur: '' }],
+  nums: [{ id: 'n1', num: '02 41 87 30 12', type: 'Principal', d: { t: 'plan' } }, { id: 'n2', num: '02 41 87 30 13', type: 'Ligne directe', d: { t: 'user', id: 'u2' } }, { id: 'n3', num: '02 41 87 30 21', type: 'Ligne directe', d: { t: 'svi', id: 'i1' } }],
+  plan: { open: { t: 'grp', id: 'g1' }, closed: { t: 'vm', id: 'v8' }, hor: 'h1' },
+  hor: [{ id: 'h1', name: 'Bureaux', days: [0, 1, 2, 3, 4, 5, 6].map((d) => (d < 5 ? [[9, 12.5], [14, 17.5]] : [])), hol: ['01/01', '25/12'], exc: [] }],
+  users: U, uo: {}, xu: [], hid: [],
+};
+let draft = null, versions = [], closure = null, audit = [];
+const ME = { id: 'me', name: 'Quentin', kind: process.env.KIND || 'GC', partnerId: null };
+const ops = new OpsService({ client: { update: async ({ data }) => { cmeta = data.meta; } } }, fw, { log: async (e) => audit.unshift({ id: String(Date.now() + Math.random()), at: new Date().toISOString(), actorName: e.actorName, action: e.action, target: e.target, ok: e.ok ?? true }) },
+  { get: async () => ({ id: '11111111-1111-4111-8111-111111111111', wazoTenantUuid: FW.T, meta: cmeta, mainNumber: '02 41 87 30 12' }), postes: async () => FW.postes() });
+async function opsRoute(req, res, u, b) {
+  const q = new URL('http://x' + u); const parts = q.pathname.split('/').slice(4); const m = req.method; const ip = '127.0.0.1';
+  try {
+    let r;
+    if (m === 'GET' && parts.length === 1) r = parts[0] === 'keys' && q.searchParams.get('user') ? await ops.keysFor(ME, 'x', q.searchParams.get('user')) : await ops.read(ME, 'x', parts[0]);
+    else if (m === 'POST' && parts[0] === 'prov') r = await ops.assign(ME, 'x', b.deviceId, b.lineId, ip);
+    else if (m === 'POST' && parts[0] === 'keys') r = await ops.autoBlf(ME, 'x', parts[1], ip);
+    else if (m === 'PUT' && parts[0] === 'pres') r = await ops.setDnd(ME, 'x', parts[1], b.enabled, ip);
+    else if (m === 'PUT' && parts[0] === 'perm') r = await ops.setPerm(ME, 'x', Number(parts[1]), b.enabled, ip);
+    else if (m === 'PUT' && parts[0] === 'rec' && parts[1] === 'announce') r = await ops.setAnnounce(ME, 'x', b.sound, ip);
+    else if (m === 'PUT' && parts[0] === 'rec') r = await ops.setRecRule(ME, 'x', parts[2], b.enabled, ip);
+    else if (m === 'GET' && parts[0] === 'rec') { const f = await ops.recording(ME, 'x', Number(parts[1]), parts[2], ip); res.writeHead(200, { 'Content-Type': f.type }); return res.end(f.body); }
+    else if (m === 'PUT' && parts[0] === 'alerts') r = await ops.setAlert(ME, 'x', parts[1], b.enabled, ip);
+    else return send(res, 404, { message: 'route ops inconnue' });
+    send(res, 200, r ?? { ok: true });
+  } catch (e) { console.error('OPS', u, e.message); send(res, e.getStatus ? e.getStatus() : 500, { message: e.message }); }
+}
+const client = { id: '11111111-1111-4111-8111-111111111111', name: 'Cabinet médical des Arcades', city: 'Angers', mainNumber: '02 41 87 30 12', partner: { id: 'p1', name: 'VIP Telecom', color: '#3563C9' }, internalNote: null };
+const send = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
+http.createServer((req, res) => {
+  let body = ''; req.on('data', (c) => (body += c)); req.on('end', () => {
+    const u = req.url.replace(/^\/api/, ''); const b = body && req.headers['content-type']?.includes('json') ? JSON.parse(body) : {};
+    if (u === '/auth/me') return send(res, 200, { ...ME, mfaPassed: true });
+    if (u.includes('/ops/')) return opsRoute(req, res, u, b);
+    if (u.startsWith('/audit')) return send(res, 200, audit);
+    if (u === `/clients/${client.id}`) return send(res, 200, client);
+    if (u.endsWith('/postes')) return send(res, 200, U.map((x, i) => ({ lineId: i + 1, deviceId: 'a'.repeat(32), ext: x.ext, who: x.who, model: x.model, mac: '80:5E:C0:00:00:0' + i, ip: '10.0.0.' + i, st: 'ok', detail: 'Enregistré' })));
+    if (u.endsWith('/config')) return send(res, 200, { published, draft, draftBy: draft ? 'Quentin' : null, draftAt: null, versions, closure });
+    if (u.endsWith('/draft') && req.method === 'PUT') { draft = b.data; return send(res, 200, { ok: true }); }
+    if (u.endsWith('/draft') && req.method === 'DELETE') { draft = null; return send(res, 200, { ok: true }); }
+    if (u.endsWith('/publish')) { setTimeout(() => { const ids = new Map(); let s = JSON.stringify(draft); s = s.replace(/"new-([a-z]+)-([a-z0-9]+)"/g, (m, t, r) => `"${t[0]}${900 + Math.floor(Math.random() * 99)}"`); published = JSON.parse(s); versions.unshift({ id: '22222222-2222-4222-8222-' + String(Date.now()).padStart(12, '0').slice(-12), at: new Date().toISOString(), actorName: 'Quentin', changes: b.changes, snapshot: published }); audit.unshift({ id: String(Date.now()), at: new Date().toISOString(), actorName: 'Quentin', action: `Publication : ${b.changes.length} changement(s)`, target: null, ok: true }); draft = null; send(res, 200, { ok: true, done: [] }); }, 900); return; }
+    if (u.endsWith('/closure') && req.method === 'POST') { closure = { at: new Date().toISOString(), untilLabel: 'jusqu’à 14 h', sound: b.sound, actorName: 'Quentin' }; return send(res, 200, { ok: true }); }
+    if (u.endsWith('/closure') && req.method === 'DELETE') { closure = null; return send(res, 200, { ok: true }); }
+    if (u.includes('/restore')) { draft = versions.find((v) => u.includes(v.id))?.snapshot ?? null; return send(res, 200, { ok: true }); }
+    send(res, 404, { message: 'introuvable ' + u });
+  });
+}).listen(3001, () => console.log('mock 3001'));
+// Mandataire : /api vers la fausse API, le reste vers Next.
+http.createServer((req, res) => {
+  const target = req.url.startsWith('/api') ? 3001 : 3000;
+  const p = http.request({ host: '127.0.0.1', port: target, path: req.url, method: req.method, headers: req.headers }, (r) => { res.writeHead(r.statusCode, r.headers); r.pipe(res); });
+  req.pipe(p); p.on('error', () => { res.writeHead(502); res.end(); });
+}).listen(3002, () => console.log('proxy 3002'));

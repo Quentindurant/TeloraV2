@@ -18,3 +18,10 @@ Interface de gestion de la téléphonie Wazo pour GC Développement (marque blan
 - Conteneurs en lecture seule, sans privilèges, ports liés à 127.0.0.1.
 
 Secrets : uniquement dans `.env` sur le serveur (jamais commité), voir `.env.example`.
+
+## CI/CD
+
+Chaque push est vérifié par GitHub Actions (types, build, tests contre un faux Wazo,
+parcours dans un navigateur, images Docker). Chaque push sur `develop` est ensuite
+déployé sur le serveur de démonstration, avec retour automatique à la version
+précédente si Telora ne répond plus. Détails et mise en place : `docs/cicd.md`.

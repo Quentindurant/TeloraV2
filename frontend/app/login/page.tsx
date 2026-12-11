@@ -5,6 +5,7 @@ import { Check, Eye, EyeOff, Loader2, ShieldCheck } from 'lucide-react';
 import { api } from '@/lib/api';
 import { AppRoot } from '@/components/AppRoot';
 import { Mark } from '@/components/Mark';
+import { AnimatedSymbol, WazoPill, Wordmark } from '@/components/Brand';
 
 // Marque blanche : l'adresse saisie suffit a afficher l'espace du partenaire.
 const BRANDS: { key: string; cls: string; name: string }[] = [
@@ -74,6 +75,8 @@ function Login() {
     <AppRoot extra={`sc-all ${brand?.cls ?? 'br-gc'}`}>
       <div className="lg scr">
         <div className="brandp">
+          {!brand && <div className="phx-gc"><AnimatedSymbol /></div>}
+          {!brand && <div className="phx-top"><Wordmark className="phw big" /></div>}
           <div className="mono2" key={brand?.name ?? 'gc'}>{brand ? brand.name.charAt(0) : 'GC'}</div>
           <div><h1>Espace<br />{brand?.name ?? 'GC Développement'}</h1><p>Ta téléphonie, tes clients, ta marque.</p></div>
           <div className="pw2"><Mark size={16} />Opéré avec Telora</div>
@@ -94,6 +97,7 @@ function Login() {
                 <button type="button" className="lnk" onClick={() => setErr('Demande à un administrateur GC de réinitialiser ton accès.')}>Mot de passe oublié</button></div>
               {btn('Se connecter')}
             </form>
+            <WazoPill />
           </>)}
           {step !== 'pwd' && (<>
             <h2 style={{ display: 'flex', gap: 10, alignItems: 'center' }}><ShieldCheck size={22} />{step === 'setup' ? 'Active la double authentification' : 'Code de sécurité'}</h2>

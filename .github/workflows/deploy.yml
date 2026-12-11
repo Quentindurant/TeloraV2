@@ -1,0 +1,66 @@
+# Déploiement continu sur le serveur de démonstration.
+# - Automatique quand develop reçoit du code, après une CI verte.
+# - À la main : onglet Actions, « Déploiement », « Run workflow », puis choisir la
+#   branche dans « Use workflow from » (par exemple une branche de fonctionnalité à
+#   montrer avant de la fusionner). La CI tourne sur cette même branche avant.
+# Le serveur n'accepte de cette clé qu'une seule commande : son script de
+# déploiement (deploy/telora-deploy.sh), qui vérifie la branche, met à jour,
+# contrôle que Telora répond et revient en arrière sinon.
+name: Déploiement
+
+on:
+  push:
+    branches: [develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-demo
+  cancel-in-progress: false   # jamais deux déploiements en même temps, ni un déploiement coupé en route
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    name: Serveur de démonstration
+    needs: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: demo
+      url: https://telora.quentindurant.com
+    steps:
+      - name: Branche à déployer
+        id: ref
+        env: { REF: "${{ github.ref_name }}" }
+        run: |
+          if ! printf '%s' "$REF" | grep -Eq '^[A-Za-z0-9._/-]{1,100}$' || printf '%s' "$REF" | grep -q '\.\.'; then
+            echo "Nom de branche refusé : $REF"; exit 1
+          fi
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+      - name: Clé et empreinte du serveur
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          test -n "$KEY" && test -n "$KNOWN" || { echo "Secrets DEPLOY_SSH_KEY et DEPLOY_KNOWN_HOSTS manquants (voir docs/cicd.md)"; exit 1; }
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          printf '%s\n' "$KNOWN" > ~/.ssh/known_hosts && chmod 644 ~/.ssh/known_hosts
+      - name: Déployer
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+          REF: ${{ steps.ref.outputs.ref }}
+        run: |
+          ssh -i ~/.ssh/deploy -p "${PORT:-22}" -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 \
+            "telora-deploy@$HOST" "$REF"
+      - name: Vérification depuis internet
+        run: |
+          for i in $(seq 1 12); do curl -fsS https://telora.quentindurant.com/api/health && exit 0; sleep 5; done
+          echo "Telora ne répond pas depuis internet"; exit 1
+      - if: always()
+        run: rm -f ~/.ssh/deploy

@@ -16,7 +16,9 @@ async function bootstrap() {
   app.disable('x-powered-by');
   app.use(helmet());
   app.use(cookieParser());
-  app.useBodyParser('json', { limit: '256kb' });
+  app.useBodyParser('json', { limit: '512kb' });
+  // Sons et musiques d'attente : fichier brut, 10 Mo au plus.
+  app.useBodyParser('raw', { type: 'application/octet-stream', limit: '10mb' });
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
   await app.listen(3001, '0.0.0.0');
 }

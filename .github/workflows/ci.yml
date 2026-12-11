@@ -1,0 +1,110 @@
+# Intégration continue : à chaque push et chaque PR, on vérifie que tout compile,
+# que les tests passent et que les images Docker se construisent. Aucun secret ici.
+name: CI
+
+on:
+  push:
+    branches-ignore: [develop]   # develop passe par deploy.yml, qui relance la CI avant de déployer
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (types, build, tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults: { run: { working-directory: backend } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: backend/package-lock.json }
+      - run: npm ci
+      - run: npx prisma generate
+        env: { DATABASE_URL: "postgresql://x:x@localhost:5432/x" }
+      - name: Vérification des types
+        run: npm run lint
+      - run: npm run build
+      - name: Tests du service d'exploitation (faux Wazo)
+        run: npm test
+      - uses: actions/upload-artifact@v4
+        with: { name: backend-dist, path: backend/dist, retention-days: 1 }
+
+  frontend:
+    name: Frontend (types, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults: { run: { working-directory: frontend } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: frontend/package-lock.json }
+      - run: npm ci
+      - name: Vérification des types
+        run: npm run lint
+      - run: npm run build
+        env: { NEXT_TELEMETRY_DISABLED: 1 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frontend-next
+          path: |
+            frontend/.next
+            !frontend/.next/cache
+          include-hidden-files: true
+          retention-days: 1
+
+  e2e:
+    name: Parcours dans un navigateur
+    needs: [backend, frontend]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: npm ci && npx prisma generate
+        working-directory: backend
+        env: { DATABASE_URL: "postgresql://x:x@localhost:5432/x" }
+      - run: npm ci
+        working-directory: frontend
+      - uses: actions/download-artifact@v4
+        with: { name: backend-dist, path: backend/dist }
+      - uses: actions/download-artifact@v4
+        with: { name: frontend-next, path: frontend/.next }
+      - name: Playwright
+        run: pip install playwright==1.* && python -m playwright install --with-deps chromium
+      - name: Démarrer Telora (API de test et faux Wazo)
+        run: |
+          (cd frontend && NEXT_TELEMETRY_DISABLED=1 npx next start -p 3000 > ../next.log 2>&1 &)
+          node tests/e2e/mock.js > mock.log 2>&1 &
+          for i in $(seq 1 30); do curl -fs http://localhost:3002/login > /dev/null && break; sleep 1; done
+      - name: Parcours
+        run: python tests/e2e/test_ui.py e2e-captures
+      - if: failure()
+        run: tail -n 50 next.log mock.log
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: captures-e2e, path: e2e-captures, retention-days: 7 }
+
+  docker:
+    name: Images Docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t telora-backend:ci backend
+      - run: docker build -t telora-frontend:ci frontend

@@ -1,0 +1,31 @@
+// Modèle de configuration d'un client tel que Telora le manipule : le même que
+// la maquette Version Phénix. Les identifiants viennent de Wazo (préfixés par
+// type) ; un élément créé dans le brouillon a un identifiant provisoire, que la
+// publication remplace par celui que Wazo attribue.
+export type DestType = 'grp' | 'files' | 'svi' | 'user' | 'vm' | 'snd' | 'ext' | 'hang' | 'dir' | 'plan' | 'raw';
+export interface Dest { t: DestType; id?: string; num?: string; label?: string; raw?: unknown }
+
+export interface Grp { id: string; name: string; ext: string; strat: string; ring: number; members: string[]; vm: string; moh: string; over: Dest | null }
+export interface Queue { id: string; name: string; ext: string; strat: string; max: number; pos: boolean; moh: string; agents: string[]; over: Dest | null }
+export interface Ivr { id: string; name: string; ext: string; greet: string; keys: { k: string; d: Dest | null }[]; timeout: Dest | null; invalid: Dest | null }
+export interface Vm { id: string; name: string; kind: 'perso' | 'grp'; ext: string; owners: string[]; mail: boolean; email: string; greet: string; ask?: boolean; attach?: boolean; del?: boolean; maxm?: number; lang?: string }
+export interface Snd { id: string; name: string; kind: 'moh' | 'ann'; dur: string }
+export interface Num { id: string; num: string; type: string; d: Dest | null }
+export interface Exc { id: string; d: string; l: string; mode: 'closed' | 'am' }
+export interface Hor { id: string; name: string; days: number[][][]; hol: string[]; exc: Exc[] }
+export interface UserBase { key: string; who: string; ext: string; model: string; st: string; email: string }
+
+export interface Config {
+  grp: Grp[]; files: Queue[]; svi: Ivr[]; vm: Vm[]; snd: Snd[]; nums: Num[];
+  plan: { open: Dest | null; closed: Dest | null; hor: string };
+  hor: Hor[];
+  // Utilisateurs : la base vient de Wazo, le brouillon y superpose ses changements.
+  users: UserBase[];
+  uo: Record<string, { who?: string; ext?: string; fwd?: Dest | null }>;
+  xu: { key: string; who: string; ext: string }[];
+  hid: string[];
+}
+
+export interface Meta { exc?: Record<string, string>; vmOwners?: Record<string, string[]>; grpVm?: Record<string, string>; vmGreet?: Record<string, string> }
+
+export const isTemp = (id: string) => id.startsWith('new-');
