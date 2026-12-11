@@ -5,6 +5,7 @@ import { ChevronRight, Eye, Loader2, LogOut, Search } from 'lucide-react';
 import { api } from '@/lib/api';
 import { AppRoot, ThemeToggle, useTheme } from '@/components/AppRoot';
 import { useLogout, useMe, type Partner } from '@/components/Shell';
+import { Lockup } from '@/components/Brand';
 
 interface ClientRow { id: string; name: string; city: string; partner: { id: string; name: string; color: string }; total: number; reg: number; off: number; fail: number; wazoOk: boolean; mainNumber: string | null }
 
@@ -42,6 +43,7 @@ function Espace() {
   return (
     <div className="sh scr" style={sp ? ({ ['--acc' as any]: sp.color } as React.CSSProperties) : undefined}>
       <aside className="side">
+        <div className="sbl"><Lockup /></div>
         <div className="sw"><h3>Espace</h3>
           {me.kind === 'GC' && <button className={`sp ${!scope ? 'on' : ''}`} onClick={() => setScope(null)}><span className="mg gc">GC</span>GC Développement<span className="n">{total}</span></button>}
           {partners.map((p) => (
