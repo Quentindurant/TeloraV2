@@ -21,8 +21,11 @@ export class WazoService {
         rejectUnauthorized: true,
         // Le certificat est epingle : seul celui de notre Wazo est accepte. Il
         // porte le nom d'hote du conteneur, pas l'IP, d'ou ce nom attendu.
-        servername: process.env.WAZO_TLS_SERVERNAME || undefined,
-        checkServerIdentity: process.env.WAZO_TLS_SERVERNAME ? undefined : () => undefined,
+        // Node refuse checkServerIdentity: undefined (il veut une fonction ou rien) :
+        // on n'ajoute chaque option que si elle sert.
+        ...(process.env.WAZO_TLS_SERVERNAME
+          ? { servername: process.env.WAZO_TLS_SERVERNAME }
+          : { checkServerIdentity: () => undefined }),
       },
       connectTimeout: 5000,
       headersTimeout: 15000,
@@ -33,11 +36,19 @@ export class WazoService {
     if (this.token && this.token.exp > Date.now() + 60_000) return this.token.value;
     const user = process.env.WAZO_USER, pass = process.env.WAZO_PASSWORD;
     if (!user || !pass) throw new ServiceUnavailableException('Wazo non configuré');
-    const r = await fetch(`${this.base}/api/auth/0.1/token`, {
-      method: 'POST', dispatcher: this.dispatcher,
-      headers: { 'Content-Type': 'application/json', Authorization: 'Basic ' + Buffer.from(`${user}:${pass}`).toString('base64') },
-      body: JSON.stringify({ expiration: 3600 }),
-    });
+    let r;
+    try {
+      r = await fetch(`${this.base}/api/auth/0.1/token`, {
+        method: 'POST', dispatcher: this.dispatcher,
+        headers: { 'Content-Type': 'application/json', Authorization: 'Basic ' + Buffer.from(`${user}:${pass}`).toString('base64') },
+        body: JSON.stringify({ expiration: 3600 }),
+      });
+    } catch (e) {
+      // Réseau, certificat refusé, Wazo arrêté : on le dit au lieu d'un 500 muet.
+      const err = e as Error & { cause?: { code?: string; message?: string } };
+      this.log.error(`Jeton Wazo : ${err.message}${err.cause ? ` (${err.cause.code ?? ''} ${err.cause.message ?? ''})` : ''}`);
+      throw new ServiceUnavailableException('Wazo injoignable');
+    }
     if (!r.ok) { this.log.error(`Jeton Wazo refusé (${r.status})`); throw new ServiceUnavailableException('Wazo injoignable'); }
     const j = (await r.json()) as { data: { token: string } };
     this.token = { value: j.data.token, exp: Date.now() + 3500_000 };
